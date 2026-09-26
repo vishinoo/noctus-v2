@@ -1,0 +1,135 @@
+# Credits and pricing: design
+
+Date: 2026-09-26 · Status: approved in conversation; spec awaiting review
+
+## Goal
+
+Charge for Noctus 2 by what it actually costs to run. Users get as much control and usability as possible on the cheapest tiers, and Noctus never loses money on usage. Start at minimal profit; prices can rise later by changing one number.
+
+## Decisions (agreed)
+
+- **Metering:** credits are charged from the **real tokens** each AI call uses. Before each action the UI shows an **estimate** ("about 1 credit", "about 13 credits on Sonnet").
+- **Tiers:** Free / Plus $5 / Pro $15 per month, plus credit top-ups on every tier.
+
+## Unit
+
+**1 credit = $0.002 of provider cost.** A typical agent run or app build on the default model costs about 1 credit.
+
+Credits sell at about 1.25× cost:
+- Plus: 2,000 credits for $5 ($0.0025 each)
+- Pro: 6,000 credits for $15
+- Top-up: 1,000 credits for $3
+
+The conversion rate (`CREDIT_USD`) and the per-model price table live in one config file, so repricing is a one-line change.
+
+Ledger amounts are stored in **millicredits** (integers), so small calls (an Indy message is about 0.4 credits) are charged exactly, with no rounding drift.
+
+## Measured costs (for reference)
+
+Default model Groq `gpt-oss-120b` ($0.15 in / $0.60 out per million tokens). Fallback Gemini Flash (about $0.30 / $2.50).
+
+| Action | Tokens | Groq cost | Credits |
+|---|---|---|---|
+| App build | ~3.2k → 2.4k | $0.002 | ~1 |
+| Agent run, typical | ~5k → 1.5k | $0.0018 after the reasoning fix below | ~1 |
+| Agent run, heavy | ~25k → 3k | $0.0056 | ~3 |
+| Indy message | ~3k → 0.5k | $0.0008 | ~0.4 |
+| Upload sort / match | ~1.5k → tiny | $0.0003 | ~0.15 |
+| Premium run (Haiku / Sonnet / Opus 5.5 / Fable 5.1) | typical | $0.013 / $0.025 / $0.05 / $0.13 | ~6 / 13 / 25 / 65 |
+
+**Fixed costs:** about $75 a month (Supabase Pro $25, Railway about $40, email and domain about $10), plus Stripe fees of 2.9% + 30¢ per payment.
+
+**Break-even:** about 30 paying users (roughly 600 signups at 5% conversion), assuming:
+- paid users use half their credits,
+- free users average 30 credits,
+- the paid mix is 80% Plus / 20% Pro.
+
+## Tiers
+
+| | Free | Plus $5 | Pro $15 |
+|---|---|---|---|
+| Credits a month | 100 | 2,000 | 6,000 |
+| Models | Auto (Groq, Gemini fallback) | + Claude Haiku 4.5, Sonnet 5 | + Claude Opus 5.5, Fable 5.1 |
+| Apps | 5 | 25 | Unlimited |
+| Active automations (schedules, data triggers, upload triggers) | 3 | 25 | Unlimited |
+| Knowledge files per app | 25 | 250 | 2,000 |
+| Unused credits carry over | No | 1 month | 1 month |
+
+**Free on every tier:**
+- building apps and all widgets
+- integrations, and auto-send email / Slack
+- publishing, public profiles and following
+- Indy
+- the learning system
+
+These cost almost nothing, and they're what keep users.
+
+## Pricing rules
+
+- **Real cost, fallback absorbed.** A call is priced by its model's per-token rates. A Gemini **fallback** is billed at the Groq rate: reliability is Noctus's problem, not the user's.
+- **Failed calls are free.** An error, a refusal, or an unusable build retry costs nothing. Only the attempt that produced the result is charged.
+- **Hold, then settle.** Before a run, the estimated credits are **held**; afterwards the real cost is **settled** and the difference released. A run is blocked only if the balance can't cover the hold.
+- **Automations never overdraw.** A scheduled or data-triggered run that can't be covered is skipped. The app shows "paused: out of credits", and the owner is told once, not on every run.
+- **Free credits need activity.** Free credits renew monthly only for accounts active that month. New accounts get the first 100 at signup.
+- **Abuse guard.** A limit on signups from the same IP or device fingerprint, so free credits can't be farmed.
+
+## Architecture
+
+**New:**
+- `Backend/billing/credits.js`:
+  - price table and `CREDIT_USD`
+  - `costOf({ provider, model, inputTokens, outputTokens, cachedTokens })` → millicredits
+  - `estimate(action, ctx)` → millicredits
+- `Backend/billing/ledger.js`, over a `credit_ledger` table:
+  - operations: `balance(uid)`, `hold(uid, mc, ref)`, `settle(holdId, mc)`, `release(holdId)`, `grant(uid, mc, reason)`
+  - one row per movement; the balance is the sum
+  - Supabase in production, JSON file in dev
+- `Backend/billing/plans.js`: the Free / Plus / Pro definitions and their limits (apps, automations, knowledge files, models), read by the gates.
+- Migration `db/migrations/2026-09-26_credits.sql`: `credit_ledger` (uid, delta_mc, kind: grant | hold | settle | release | topup, ref, meta jsonb, created_at) and `credit_holds`.
+
+**Metering hooks (one place each):**
+- `lib/llm.js` `chat()` already returns the provider. It will also return token usage from the provider's `usage` field. `completeChat` is unchanged.
+- `engine/integrations.js` `runAiNode` returns usage the same way.
+- An async-local metering context wraps each user-facing entry point: agent run, build, Indy, upload, dashboard/agent edit. Every AI call inside the request adds to that context's meter, so nested calls are counted without threading a parameter through every function.
+
+**Gates:**
+- **Model choice:** Settings only offers the models your tier allows.
+- **Counts:** creating an app or an automation checks the plan limits and returns a clear message with an Upgrade link.
+- **Balance:** checked by `hold`.
+
+**Stripe:**
+- Reuse `routes/billing.js` checkout and webhook with the new plans (Plus, Pro) and a one-off Checkout for top-ups.
+- The webhook grants credits (`grant`) on `invoice.paid` and `checkout.session.completed`.
+
+**UI:**
+- Credit balance in the sidebar footer.
+- "About N credits" next to Run / Build / premium model choices.
+- Settings → Billing shows plan, balance, this month's usage by app and by action, top-up buttons, and the upgrade path.
+
+## Cost optimizations shipped with this
+
+1. Agent runs use `reasoning_effort: 'low'`. Today they pay for 1–2k hidden reasoning tokens a run, so this saves about 40%.
+2. Short tasks (sorting, matching, labelling) use `gpt-oss-20b`, at half the price.
+3. Stable system prompts first, variable content last, so Groq's prompt cache (half-price input) applies.
+4. Production Groq on the pay-as-you-go plan (the free plan's daily limit was hit on 2026-09-25).
+5. Later, not in this spec: batch pricing for overnight scheduled runs (50% off).
+
+## Testing
+
+- Unit-level scripts for:
+  - `costOf` on known token counts per model
+  - hold → settle / release arithmetic
+  - no double-charge on retries
+  - fallback charged at the Groq rate
+- End-to-end on the dev server:
+  - a run lowers the balance by the settled amount
+  - a run with too few credits is blocked with a clear message
+  - an automation out of credits is skipped and flagged once
+  - a Stripe test-mode checkout grants credits via the webhook
+
+## Out of scope
+
+- Team or shared credit pools.
+- Annual plans.
+- Per-app credit limits.
+- Moving existing users of the old $29 / $79 / $199 plans: none exist on Noctus 2 yet.
