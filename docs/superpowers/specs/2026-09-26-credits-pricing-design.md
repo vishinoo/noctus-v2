@@ -66,7 +66,8 @@ These cost almost nothing, and they're what keep users.
 
 ## Pricing rules
 
-- **Real cost, fallback absorbed.** A call is priced by its model's per-token rates. A Gemini **fallback** is billed at the Groq rate: reliability is Noctus's problem, not the user's.
+- **Real cost, fallback absorbed.** A call is priced by its model's per-token rates. Occasional backups (Cerebras, Together, OpenAI mini, and Gemini behind chat features when Groq is busy) are billed at the Groq rate: reliability is Noctus's problem, not the user's.
+- **Gemini in agent runs is charged at its own price** (changed 2026-09-28). Deep agent runs that don't fit Groq's per-minute budget go to Gemini on purpose, at about 7–12 credits a run versus about 2 on Groq. Raising `GROQ_TPM` on a paid Groq plan keeps them on Groq.
 - **Failed calls are free.** An error, a refusal, or an unusable build retry costs nothing. Only the attempt that produced the result is charged.
 - **Hold, then settle.** Before a run, the estimated credits are **held**; afterwards the real cost is **settled** and the difference released. A run is blocked only if the balance can't cover the hold.
 - **Automations never overdraw.** A scheduled or data-triggered run that can't be covered is skipped. The app shows "paused: out of credits", and the owner is told once, not on every run.
