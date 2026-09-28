@@ -1,6 +1,6 @@
 # Credits and pricing: design
 
-Date: 2026-09-26 · Status: approved in conversation; spec awaiting review
+Date: 2026-09-26 · Status: built (see "As built" at the end, which supersedes the Architecture section)
 
 ## Goal
 
@@ -69,7 +69,7 @@ These cost almost nothing, and they're what keep users.
 - **Real cost, fallback absorbed.** A call is priced by its model's per-token rates. Occasional backups (Cerebras, Together, OpenAI mini, and Gemini behind chat features when Groq is busy) are billed at the Groq rate: reliability is Noctus's problem, not the user's.
 - **Gemini in agent runs is charged at its own price** (changed 2026-09-28). Deep agent runs that don't fit Groq's per-minute budget go to Gemini on purpose, at about 7–12 credits a run versus about 2 on Groq. Raising `GROQ_TPM` on a paid Groq plan keeps them on Groq.
 - **Failed calls are free.** An error, a refusal, or an unusable build retry costs nothing. Only the attempt that produced the result is charged.
-- **Hold, then settle.** Before a run, the estimated credits are **held**; afterwards the real cost is **settled** and the difference released. A run is blocked only if the balance can't cover the hold.
+- **Check, then charge as you go.** An action starts only if the balance is at least half a credit; each AI call is charged as it completes. A run already underway can finish even if it takes the plan bucket slightly below zero; the next action is refused until there are credits again.
 - **Automations never overdraw.** A scheduled or data-triggered run that can't be covered is skipped. The app shows "paused: out of credits", and the owner is told once, not on every run.
 - **Free credits need activity.** Free credits renew monthly only for accounts active that month. New accounts get the first 100 at signup.
 - **Abuse guard.** A limit on signups from the same IP or device fingerprint, so free credits can't be farmed.
@@ -134,3 +134,34 @@ These cost almost nothing, and they're what keep users.
 - Annual plans.
 - Per-app credit limits.
 - Moving existing users of the old $29 / $79 / $199 plans: none exist on Noctus 2 yet.
+
+## As built (2026-09-28)
+
+This supersedes the Architecture section above.
+
+- **`Backend/billing/config.js`:** `CREDIT_USD`, model prices (Groq, Claude, Gemini), plans and their limits, the top-up, and estimates.
+- **`Backend/billing/ledger.js`:**
+  - `credit_accounts` (plan and Stripe ids) and `credit_ledger` (millicredits, `plan` or `topup` bucket, idempotent `ref`).
+  - Operations: `balance`, `grant`, `spend` (plan credits first), `renew` (Free resets; paid plans keep one month), `ensureMonthly` (Free, on first use each month), `usageThisMonth`.
+  - There are no holds.
+- **`Backend/billing/meter.js`:**
+  - `withMeter` uses AsyncLocalStorage.
+  - `recordUsage` is called from `lib/llm.js` `chat()`, and from `engine/integrations.js` `callOpenAICompat` and its Anthropic calls.
+  - `costOf` converts tokens to millicredits.
+- **`Backend/billing/gate.js`:**
+  - `creditGate` middleware on `/api/apps`: meters every request; returns 402 for AI actions when out of credits and 403 for plan limits (new apps, enabling automations, files per app).
+  - `creditAllowance`: called by the agent runner's `checkAllowance` for every run.
+  - `modelFor`: a premium model the plan doesn't include runs on Auto.
+  - `accountState`: the data behind the Billing page.
+- **`Backend/billing/payments.js`:**
+  - Stripe Checkout (Plus and Pro subscriptions, top-ups), in-place plan changes, the customer portal, and `handleStripeEvent`, called first by `routes/stripe.js`.
+  - Prices are found or created by lookup key: `noctus_plus_monthly`, `noctus_pro_monthly`, `noctus_credits_1000`.
+- **`Backend/routes/credits.js`:** `GET /`, `POST /subscribe`, `POST /topup`, `POST /portal` under `/api/credits`.
+- **Scheduler:** scheduled runs are metered to the owner and skipped, logged once a day, when out of credits.
+- **Frontend:**
+  - Settings → Billing (`BillingPanel.jsx`).
+  - Sidebar credit bar: text colour; red below 10%; Add credits and Upgrade when empty.
+  - Build page cost note, and "See plans" on credit or limit errors.
+- **Not built yet:**
+  - the signup abuse guard
+  - greying out models the plan doesn't allow in the node editor's model picker (the server already runs them on Auto)
