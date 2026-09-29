@@ -69,4 +69,5 @@ export function requestId(req, _res, next) {
 export const allowedOrigins =
   process.env.NODE_ENV === 'production'
     ? [process.env.FRONTEND_URL].filter(Boolean)
-    : ['http://localhost:5173', 'http://localhost:4000'];
+    // DEV_ORIGINS adds more (comma-separated), e.g. a second checkout's dev UI.
+    : ['http://localhost:5173', 'http://localhost:4000', ...(process.env.DEV_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean)];

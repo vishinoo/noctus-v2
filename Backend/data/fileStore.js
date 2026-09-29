@@ -19,6 +19,13 @@ let _data = {
   credentials:       {},
   workers:           {},
   waitlist:          [],
+  // Noctus 2 — apps
+  apps:              {},
+  appInstances:      {},
+  appOutputs:        {},
+  appStats:          {},
+  appLikes:          {},
+  appKnowledge:      {},
 };
 
 // Load on startup
@@ -34,18 +41,33 @@ if (existsSync(DB_PATH)) {
     _data.credentials       ??= {};
     _data.workers           ??= {};
     _data.waitlist          ??= [];
+    _data.apps              ??= {};
+    _data.appInstances      ??= {};
+    _data.appOutputs        ??= {};
+    _data.appStats          ??= {};
+    _data.appLikes          ??= {};
+    _data.appKnowledge      ??= {};
   } catch (e) {
     console.warn('[fileStore] Failed to parse dev-db.json, starting fresh:', e.message);
   }
 }
 
+// Writes are batched: the first change starts a 500 ms timer and later changes
+// ride along. (Resetting the timer on every change could postpone the write
+// indefinitely under steady traffic, and a restart would then lose it.)
 let _saveTimer = null;
+function flush() {
+  if (_saveTimer) { clearTimeout(_saveTimer); _saveTimer = null; }
+  try { writeFileSync(DB_PATH, JSON.stringify(_data, null, 2)); }
+  catch (e) { console.warn('[fileStore] Write failed:', e.message); }
+}
 function scheduleSave() {
-  if (_saveTimer) clearTimeout(_saveTimer);
-  _saveTimer = setTimeout(() => {
-    try { writeFileSync(DB_PATH, JSON.stringify(_data, null, 2)); }
-    catch (e) { console.warn('[fileStore] Write failed:', e.message); }
-  }, 500);
+  if (_saveTimer) return;
+  _saveTimer = setTimeout(flush, 500);
+}
+// Don't lose the last half-second of changes when the dev server restarts.
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.once(sig, () => { if (_saveTimer) flush(); process.kill(process.pid, sig); });
 }
 
 // ── Waitlist ──────────────────────────────────────────────────────────────────
@@ -234,5 +256,62 @@ export function fsDeleteUser(uid) {
   }
   delete _data.subscriptions[uid];
   delete _data.credentials[uid];
+  scheduleSave();
+}
+
+// ── Noctus 2: apps ────────────────────────────────────────────────────────────
+// Published app definitions, installed app instances, their outputs, and the
+// add/like counters. Same debounced single-file persistence as everything else.
+
+export function fsListApps()              { return Object.values(_data.apps); }
+export function fsGetApp(appId)           { return _data.apps[appId] || null; }
+export function fsPutApp(app)             { _data.apps[app.id] = app; scheduleSave(); return app; }
+export function fsDeleteApp(appId)        { delete _data.apps[appId]; scheduleSave(); }
+
+export function fsListAppInstances(uid)   { return Object.values(_data.appInstances).filter(i => i.uid === uid); }
+export function fsListAllAppInstances()   { return Object.values(_data.appInstances); }
+export function fsGetAppInstance(id)      { return _data.appInstances[id] || null; }
+export function fsPutAppInstance(inst)    { _data.appInstances[inst.instanceId] = inst; scheduleSave(); return inst; }
+export function fsDeleteAppInstance(id) {
+  delete _data.appInstances[id];
+  for (const [oid, o] of Object.entries(_data.appOutputs)) if (o.instanceId === id) delete _data.appOutputs[oid];
+  scheduleSave();
+}
+
+export function fsListAppOutputs(instanceId) {
+  return Object.values(_data.appOutputs).filter(o => o.instanceId === instanceId);
+}
+export function fsListUserOutputsSince(uid, sinceIso) {
+  return Object.values(_data.appOutputs).filter(o => o.uid === uid && o.createdAt >= sinceIso);
+}
+export function fsGetAppOutput(id)        { return _data.appOutputs[id] || null; }
+export function fsPutAppOutput(out)       { _data.appOutputs[out.outputId] = out; scheduleSave(); return out; }
+export function fsDeleteAppOutput(id)     { delete _data.appOutputs[id]; scheduleSave(); }
+
+export function fsGetAppStats()           { return _data.appStats; }
+export function fsBumpAppStat(appId, field, delta) {
+  const s = _data.appStats[appId] ||= { adds: 0, likes: 0, runs: 0 };
+  s[field] = Math.max(0, (s[field] || 0) + delta);
+  scheduleSave();
+  return s;
+}
+export function fsGetAppLikes(uid)        { return _data.appLikes[uid] || []; }
+export function fsSetAppLike(uid, appId, on) {
+  const list = new Set(_data.appLikes[uid] || []);
+  if (on) list.add(appId); else list.delete(appId);
+  _data.appLikes[uid] = [...list];
+  scheduleSave();
+}
+
+// App knowledge (uploaded file text) for dev users — prod uses agent_memory.
+export function fsListKnowledge(memId) {
+  return Object.entries(_data.appKnowledge[memId] || {}).map(([key, v]) => ({ key, value: v.value, updatedAt: v.updatedAt }));
+}
+export function fsPutKnowledge(memId, key, value) {
+  (_data.appKnowledge[memId] ||= {})[key] = { value, updatedAt: new Date().toISOString() };
+  scheduleSave();
+}
+export function fsDeleteKnowledge(memId, key) {
+  if (_data.appKnowledge[memId]) delete _data.appKnowledge[memId][key];
   scheduleSave();
 }

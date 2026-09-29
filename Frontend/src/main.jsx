@@ -6,6 +6,7 @@ import App from './App.jsx';
 import { useStore } from './lib/store.js';
 import { clampIndyWidth } from './lib/store.js';
 import './styles/index.css';
+import './styles/v2.css';
 
 // Toasts stack up from the bottom-right, which is also where Indy's launcher
 // sits and where its rail opens. Offsetting the container keeps error messages

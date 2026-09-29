@@ -14,6 +14,8 @@ import nodemailer from 'nodemailer';
 import { google } from 'googleapis';
 import { WebClient as SlackClient } from '@slack/web-api';
 import Anthropic from '@anthropic-ai/sdk';
+import { recordUsage, meterUid } from '../billing/meter.js';
+import { modelFor } from '../billing/gate.js';
 import OpenAI from 'openai';
 import axios from 'axios';
 import * as cheerio from 'cheerio';
@@ -37,16 +39,38 @@ function isSimpleTask(node) {
          (node.config?.model === 'fast');
 }
 
-async function callOpenAICompat(baseURL, apiKey, model, prompt) {
+async function callOpenAICompat(baseURL, apiKey, model, prompt, maxTokens = 1024, effort = 'low') {
   const clientOpts = { apiKey };
   if (baseURL) clientOpts.baseURL = baseURL;
   const client = new OpenAI(clientOpts);
+  // Groq's free tier counts prompt + max_tokens against 8,000 tokens a minute; asking for
+  // more fails the call (413) and drops the run to a weaker fallback. Fit the budget.
+  if (/groq\.com/.test(baseURL || '')) {
+    const promptTokens = Math.ceil(String(prompt).length / 3.3);
+    maxTokens = Math.max(1200, Math.min(maxTokens, (Number(process.env.GROQ_TPM) || 8000) - promptTokens - 200));
+    // Thinking harder only helps when there's room left for the answer too.
+    if (effort !== 'low' && maxTokens < 5000) effort = 'low';
+  }
   const completion = await client.chat.completions.create({
     model,
     messages: [{ role: 'user', content: prompt }],
-    max_tokens: 1024,
+    max_tokens: maxTokens,
+    // gpt-oss thinks before answering and its thinking is billed as output. Low
+    // effort by default; an app agent's main step asks for medium (config.reasoning),
+    // because plans and analysis came out visibly shallow on low.
+    ...(/gpt-oss/.test(model) ? { reasoning_effort: ['low', 'medium', 'high'].includes(effort) ? effort : 'low' } : {}),
   });
-  return completion.choices[0]?.message?.content || '';
+  // Charged to whoever's action this is (Backend/billing/meter.js): Groq and Gemini
+  // at their own prices; the rarer backups at Groq's rate.
+  recordUsage({ provider: /groq\.com/.test(baseURL || '') ? 'groq' : /googleapis\.com/.test(baseURL || '') ? 'gemini' : 'fallback', model, usage: completion.usage });
+  const text = completion.choices[0]?.message?.content || '';
+  // Thinking can use the whole budget and leave no answer: try once more, thinking less.
+  const cut = completion.choices[0]?.finish_reason === 'length' && text.length < 1500;
+  if ((!text.trim() || cut) && /gpt-oss/.test(model) && effort && effort !== 'low') {
+    console.warn(`[integrations] ${model} returned nothing at ${effort} effort (finish: ${completion.choices[0]?.finish_reason}); retrying at low`);
+    return callOpenAICompat(baseURL, apiKey, model, prompt, maxTokens, 'low');
+  }
+  return text;
 }
 
 // Same provider cascade as runAiNode, but for short, standalone completions
@@ -78,6 +102,7 @@ async function getAiCompletion(prompt) {
       max_tokens: 40,
       messages: [{ role: 'user', content: prompt }],
     });
+    recordUsage({ provider: 'fallback', model: 'claude-haiku-4-5', usage: msg.usage });
     return { text: msg.content[0]?.text || '', model: 'claude-haiku' };
   }
   if (process.env.OPENAI_API_KEY) {
@@ -113,11 +138,20 @@ function extractKnowledge(context, node) {
     scoped = [...new Set([...scoped, ...byName])];
   }
   if (scoped.length) fileKeys = scoped;
-  const sections = fileKeys.map(k => {
+  // Per-file budget, and a total cap so many uploads can't flood the prompt.
+  // App agents raise the per-file budget (config.knowledgeChars); legacy
+  // nodes keep the old 4,000.
+  const perFile = Math.min(Number(node?.config?.knowledgeChars) || 4000, 20000);
+  let budget = Math.max(perFile, Number(node?.config?.knowledgeTotal) || 16000);
+  const sections = [];
+  for (const k of fileKeys) {
+    if (budget <= 0) break;
     const name    = k.split(':').slice(2).join(':');
     const content = typeof mem[k] === 'string' ? mem[k] : JSON.stringify(mem[k]);
-    return `--- ${name} ---\n${content.slice(0, 4000)}`;
-  });
+    const take = content.slice(0, Math.min(perFile, budget));
+    budget -= take.length;
+    sections.push(`--- ${name} ---\n${take}`);
+  }
   return `\n\n[Agent Knowledge]\n${sections.join('\n\n')}`;
 }
 
@@ -139,15 +173,66 @@ export async function runAiNode(node, context, credentials) {
   const companyCtx = extractCompanyContext(context.__company);
   const prompt = companyCtx + buildAiPrompt(node, context) + extractKnowledge(context, node);
   const simple = isSimpleTask(node);
+  // Long-form outputs (memos, exams, briefings) need more room than a one-line
+  // classification. App agents set this; everything else keeps the old cap.
+  const maxTokens = Math.min(Number(node.config?.maxTokens) || 1024, 8000);
 
+  // 0. An explicitly chosen Claude model (app agent Settings → Model) goes
+  //    first when an Anthropic key is present; otherwise the cascade below
+  //    answers as before, so picking a model never breaks a run.
+  // A premium model the user's plan doesn't include runs on Auto instead
+  // (e.g. an app added from Explore that its author set to Opus).
+  const picked = node.config?.model;
+  const chosen = picked && /^claude-/.test(picked) ? await modelFor(meterUid(), picked) : picked;
+  if (chosen && /^claude-/.test(chosen) && process.env.ANTHROPIC_API_KEY) {
+    try {
+      const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+      const msg = await client.messages.create({
+        model: chosen, max_tokens: maxTokens, messages: [{ role: 'user', content: prompt }],
+      });
+      recordUsage({ provider: 'anthropic', model: chosen, usage: msg.usage });
+      return { text: msg.content[0]?.text || '', model: chosen, nodeLabel: node.label };
+    } catch (e) {
+      console.warn(`[integrations] ${chosen} error, falling back:`, e.message);
+    }
+  }
+
+  let groqLimited = false;
+  // A deep job (an app agent's main step) that can't fit Groq's per-minute budget with room to
+  // answer goes to the roomier Gemini model first, instead of being cut off half-way.
+  const deep = ['medium', 'high'].includes(node.config?.reasoning);
+  if (deep && process.env.GEMINI_API_KEY && Math.ceil(prompt.length / 3.3) + Math.max(maxTokens, 5000) > (Number(process.env.GROQ_TPM) || 8000)) {
+    const model = process.env.GEMINI_MODEL_DEEP || 'gemini-flash-latest';
+    try {
+      const text = await callOpenAICompat('https://generativelanguage.googleapis.com/v1beta/openai', process.env.GEMINI_API_KEY, model, prompt, 16000);
+      if (text.trim()) return { text, model: `gemini:${model}`, nodeLabel: node.label };
+    } catch (e) { console.warn('[integrations] Gemini (deep) error, trying Groq:', e.message); }
+  }
   // 1. Groq — free tier (14,400 req/day), OpenAI's open-weight GPT-OSS models
   if (process.env.GROQ_API_KEY) {
     const model = simple ? 'openai/gpt-oss-20b' : GROQ_MODEL;
     try {
-      const text = await callOpenAICompat('https://api.groq.com/openai/v1', process.env.GROQ_API_KEY, model, prompt);
+      const text = await callOpenAICompat('https://api.groq.com/openai/v1', process.env.GROQ_API_KEY, model, prompt, maxTokens, node.config?.reasoning);
       return { text, model: `groq:${model}`, nodeLabel: node.label };
     } catch (e) {
       console.warn('[integrations] Groq error:', e.message);
+      if (/429|rate limit/i.test(e.message)) groqLimited = true;
+    }
+  }
+
+  // 1b. Gemini (OpenAI-compatible endpoint) — the fallback when Groq is at its limit or down.
+  let limited = false;
+  if (process.env.GEMINI_API_KEY) {
+    // An app agent's main step (reasoning: medium) gets the full Flash model, not the lite default.
+    const model = node.config?.reasoning === 'medium' || node.config?.reasoning === 'high'
+      ? (process.env.GEMINI_MODEL_DEEP || 'gemini-flash-latest') : (process.env.GEMINI_MODEL || 'gemini-2.5-flash');
+    try {
+      // Gemini's limits are roomy; a thinking model needs space for its answer after it thinks.
+      const text = await callOpenAICompat('https://generativelanguage.googleapis.com/v1beta/openai', process.env.GEMINI_API_KEY, model, prompt, Math.max(maxTokens, /latest|pro|3\.\d-flash$/.test(model) ? 16000 : 4096));
+      return { text, model: `gemini:${model}`, nodeLabel: node.label };
+    } catch (e) {
+      if (/429|rate|quota/i.test(e.message)) limited = true;
+      console.warn('[integrations] Gemini error:', e.message);
     }
   }
 
@@ -155,7 +240,7 @@ export async function runAiNode(node, context, credentials) {
   if (process.env.CEREBRAS_API_KEY) {
     const model = simple ? 'llama3.1-8b' : 'llama-3.3-70b';
     try {
-      const text = await callOpenAICompat('https://api.cerebras.ai/v1', process.env.CEREBRAS_API_KEY, model, prompt);
+      const text = await callOpenAICompat('https://api.cerebras.ai/v1', process.env.CEREBRAS_API_KEY, model, prompt, maxTokens);
       return { text, model: `cerebras:${model}`, nodeLabel: node.label };
     } catch (e) {
       console.warn('[integrations] Cerebras error:', e.message);
@@ -168,7 +253,7 @@ export async function runAiNode(node, context, credentials) {
       ? 'meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo'
       : 'meta-llama/Meta-Llama-3.1-70B-Instruct-Turbo';
     try {
-      const text = await callOpenAICompat('https://api.together.xyz/v1', process.env.TOGETHER_API_KEY, model, prompt);
+      const text = await callOpenAICompat('https://api.together.xyz/v1', process.env.TOGETHER_API_KEY, model, prompt, maxTokens);
       return { text, model: `together:${model.split('/').pop()}`, nodeLabel: node.label };
     } catch (e) {
       console.warn('[integrations] Together AI error:', e.message);
@@ -180,16 +265,17 @@ export async function runAiNode(node, context, credentials) {
     const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
     const msg = await client.messages.create({
       model: 'claude-haiku-4-5-20251001',
-      max_tokens: 1024,
+      max_tokens: maxTokens,
       messages: [{ role: 'user', content: prompt }],
     });
+    recordUsage({ provider: 'fallback', model: 'claude-haiku-4-5', usage: msg.usage });
     const text = msg.content[0]?.text || '';
     return { text, model: 'claude-haiku', nodeLabel: node.label };
   }
 
   // 5. OpenAI GPT-4o mini (paid fallback)
   if (process.env.OPENAI_API_KEY) {
-    const text = await callOpenAICompat(null, process.env.OPENAI_API_KEY, 'gpt-4o-mini', prompt);
+    const text = await callOpenAICompat(null, process.env.OPENAI_API_KEY, 'gpt-4o-mini', prompt, maxTokens);
     return { text, model: 'gpt-4o-mini', nodeLabel: node.label };
   }
 
@@ -207,6 +293,13 @@ export async function runAiNode(node, context, credentials) {
     if (!isOffline) console.warn('[integrations] Ollama error:', ollamaErr.message);
   }
 
+  // Every provider there is failed: say why, so the output doesn't look like a real answer.
+  const configured = ['GROQ_API_KEY', 'GEMINI_API_KEY', 'CEREBRAS_API_KEY', 'TOGETHER_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'].some(k => process.env[k]);
+  if (configured) {
+    throw Object.assign(new Error(groqLimited || limited
+      ? 'The AI is at its usage limit right now. Try again in a few minutes.'
+      : 'The AI didn’t answer. Try again in a moment.'), { aiUnavailable: true });
+  }
   return {
     text: '[No AI configured — set GROQ_API_KEY (free at console.groq.com)]',
     model: 'none',
@@ -1349,6 +1442,11 @@ export async function runMemoryWriteNode(node, context) {
 }
 
 export async function runMemoryReadNode(node, context) {
+  // An app agent's remembered facts travel on the node itself.
+  const facts = node.config?.facts;
+  if (facts && typeof facts === 'object' && Object.keys(facts).length) {
+    return { memories: facts, count: Object.keys(facts).length, content: Object.entries(facts).map(([k, v]) => `${k}: ${v}`).join('\n') };
+  }
   const instanceId = context.__instanceId;
   if (!instanceId) return { skipped: true, reason: 'No instanceId in context' };
 

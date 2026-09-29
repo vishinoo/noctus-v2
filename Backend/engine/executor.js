@@ -138,6 +138,11 @@ export async function runAgentWorkflow(agentInstance, triggerPayload = {}, crede
   // resumed pass instantly time out.
   const startedAt = resumeState?.startedAt || Date.now();
   const decisions = resumeState?.decisions || {};
+  // Noctus 2 app agents (engine/appRunner.js) run through this same engine but
+  // are not rows in user_agents: they keep their own records (app outputs), so
+  // the per-instance bookkeeping below is skipped for them. `appRun.freeRun`
+  // means the app layer already checked the user's free monthly allowance.
+  const appRun = agentInstance.appRun || null;
 
   // Hard stop: no execution without a payment method on file, regardless of
   // how this run was triggered (manual, cron, webhook, chat) or whether the
@@ -146,7 +151,7 @@ export async function runAgentWorkflow(agentInstance, triggerPayload = {}, crede
   // execution path funnels through, so it's the one that can't be bypassed.
   // (dev-user-123 is the local DEV_AUTH_BYPASS test user — it never has a
   // real Stripe subscription row, so it's exempt like it is everywhere else.)
-  if (uid !== 'dev-user-123') {
+  if (uid !== 'dev-user-123' && !appRun?.freeRun) {
     const sub = await getSubscription(uid).catch(() => null);
     if (!sub?.hasPaymentMethod) {
       return {
@@ -185,7 +190,7 @@ export async function runAgentWorkflow(agentInstance, triggerPayload = {}, crede
   // Record the run as in-flight before the first node fires. Sub-agent calls
   // are part of their parent's run, not separate rows. Best-effort: a failure
   // to write the "running" marker must not stop the work from happening.
-  if (!isSubAgentCall) {
+  if (!isSubAgentCall && !appRun) {
     await startExecution(instanceId, executionId, uid).catch(err =>
       console.error(`[executor] could not mark ${executionId} running:`, err.message));
   }
@@ -196,6 +201,9 @@ export async function runAgentWorkflow(agentInstance, triggerPayload = {}, crede
 
     // Inject memories into context so AI nodes can reference past state
     const memories = await listMemory(instanceId).catch(() => []);
+    // An app's uploads are shared by every agent in it. The app layer loads
+    // them (engine/appRunner.js) and hands them over with the agent.
+    if (Array.isArray(agentInstance.sharedMemory)) memories.push(...agentInstance.sharedMemory);
     const memoryMap = Object.fromEntries(memories.map(m => [m.key, m.value]));
 
     // Load company profile — injected as __company so AI nodes personalise responses
@@ -398,7 +406,7 @@ export async function runAgentWorkflow(agentInstance, triggerPayload = {}, crede
           // Flips the row from 'running' to 'awaiting_approval'. No usage is
           // logged and no KPI counter moves — the run hasn't finished, and
           // billing it now would double-bill it when it resumes.
-          await logExecution(instanceId, suspended, uid);
+          if (!appRun) await logExecution(instanceId, suspended, uid);
           return suspended;
         }
 
@@ -464,6 +472,9 @@ export async function runAgentWorkflow(agentInstance, triggerPayload = {}, crede
       steps: stepLogs,
     };
 
+    // App runs are recorded by the app layer as outputs; nothing below applies.
+    if (appRun) return result;
+
     // Persist execution log (pass uid so dev users route to fileStore)
     await logExecution(instanceId, result, uid);
 
@@ -502,7 +513,7 @@ export async function runAgentWorkflow(agentInstance, triggerPayload = {}, crede
       error: err.message,
       steps: stepLogs,
     };
-    await logExecution(instanceId, result, uid).catch(() => {});
+    if (!appRun) await logExecution(instanceId, result, uid).catch(() => {});
     return result;
   } finally {
     if (!isSubAgentCall) releaseRun(uid);
@@ -532,7 +543,13 @@ export async function resumeAgentWorkflow(approvalId, uid, decision, note) {
   const decided = await decideApproval(approvalId, uid, decision, note);
   if (!decided) return { error: 'This approval was already answered.', alreadyDecided: true };
 
-  const agent = await getAgentInstance(pending.instanceId);
+  // App agents park approvals under an "app:<instance>:<agent>" id; the app
+  // layer rebuilds the runnable agent and records the resumed result.
+  const isApp = String(pending.instanceId || '').startsWith('app:');
+  const appRunner = isApp ? await import('./appRunner.js') : null;
+  const agent = isApp
+    ? await appRunner.resolveAppAgent(pending.instanceId, uid)
+    : await getAgentInstance(pending.instanceId);
   if (!agent || agent.uid !== uid) return { error: 'Agent not found', notFound: true };
 
   const parked = pending.resumeState || {};
@@ -549,6 +566,8 @@ export async function resumeAgentWorkflow(approvalId, uid, decision, note) {
   // The parked state has been consumed; it is the largest column in the table
   // and keeping a stale copy of the run's data around serves nothing.
   await clearResumeState(approvalId, uid).catch(() => {});
+  if (isApp) await appRunner.recordResumedRun(pending.instanceId, uid, result).catch(err =>
+    console.error('[executor] could not record resumed app run:', err.message));
   return result;
 }
 
@@ -577,6 +596,11 @@ async function dispatchAction(node, context, credentials) {
     // Memory
     case 'memory_write':  return runMemoryWriteNode(node, context);
     case 'memory_read':   return runMemoryReadNode(node, context);
+    // App agents: the files it reads in full arrive with the run (agentMemory),
+    // and the steps after the AI (sending, updating rows) are done by the app
+    // runner when the result lands. These nodes show those steps in the graph.
+    case 'read_files':    return { files: node.config?.files || [], note: 'Read in full with the run' };
+    case 'app_step':      return { note: node.label, handledBy: 'app' };
     // Web / MCP
     case 'web_search':    return runWebSearchNode(node, context);
     case 'web_fetch':     return runWebFetchNode(node, context);

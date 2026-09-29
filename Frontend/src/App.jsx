@@ -1,32 +1,30 @@
 import React, { useEffect, useState } from 'react';
-import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { supabase } from './lib/supabase.js';
 import { useStore } from './lib/store.js';
 import api from './lib/api.js';
 
 import AuthPage from './pages/AuthPage.jsx';
-import OnboardingPage from './pages/OnboardingPage.jsx';
-import ProfileSetupPage from './pages/ProfileSetupPage.jsx';
-import AppShell from './components/AppShell.jsx';
-import DiscoverPage from './pages/DiscoverPage.jsx';
-import MyAgentsPage from './pages/MyAgentsPage.jsx';
-import WorkerDetailPage from './pages/WorkerDetailPage.jsx';
+import BillingPage from './pages/BillingPage.jsx';
+import PublicPricingPage from './pages/PublicPricingPage.jsx';
+// Tools: the workflow library and its node editor, kept from Noctus 1.
 import ToolsPage from './pages/ToolsPage.jsx';
 import AgentDetailPage from './pages/AgentDetailPage.jsx';
-import MarketplaceAgentPage from './pages/MarketplaceAgentPage.jsx';
-import HomePage from './pages/HomePage.jsx';
-import ActivityPage from './pages/ActivityPage.jsx';
-import BillingPage from './pages/BillingPage.jsx';
-import PublishPage from './pages/PublishPage.jsx';
-import ConnectionsPage from './pages/ConnectionsPage.jsx';
-import ProfilePage from './pages/ProfilePage.jsx';
-import SettingsPage from './pages/SettingsPage.jsx';
-import GoalsPage from './pages/GoalsPage.jsx';
-import CompanyPage from './pages/CompanyPage.jsx';
 import SparkDetailPage from './pages/SparkDetailPage.jsx';
-import QuickCreatePage from './pages/QuickCreatePage.jsx';
-import PublicPricingPage from './pages/PublicPricingPage.jsx';
-import PublicAgentPage from './pages/PublicAgentPage.jsx';
+import DiscoverPage from './pages/DiscoverPage.jsx';
+import MarketplaceAgentPage from './pages/MarketplaceAgentPage.jsx';
+// Noctus 2 — the core product.
+import Shell from './v2/components/Shell.jsx';
+import Home from './v2/pages/Home.jsx';
+import Build from './v2/pages/Build.jsx';
+import Explore from './v2/pages/Explore.jsx';
+import Listing from './v2/pages/Listing.jsx';
+import MyApps from './v2/pages/MyApps.jsx';
+import AppPage from './v2/pages/AppPage.jsx';
+import Settings from './v2/pages/Settings.jsx';
+import Publish from './v2/pages/Publish.jsx';
+import Creator from './v2/pages/Creator.jsx';
+import Learning from './v2/pages/Learning.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import NoctusSpinner from './components/NoctusSpinner.jsx';
 
@@ -55,6 +53,22 @@ function RootRedirect() {
     }
   }, []);
   return import.meta.env.DEV ? null : <Navigate to="/auth" replace />;
+}
+
+/**
+ * Integrations live in Settings. Old /connections links (and OAuth returns,
+ * which carry ?success= / ?error=) land there with their query intact.
+ */
+function ToIntegrations() {
+  const params = new URLSearchParams(useLocation().search);
+  params.set('section', 'integrations');
+  return <Navigate to={`/settings?${params}`} replace />;
+}
+
+/** Old /profile?tab=… links: published → Publish, the rest → their Settings section. */
+function LegacyProfile() {
+  const tab = new URLSearchParams(useLocation().search).get('tab');
+  return <Navigate to={tab === 'published' ? '/publish' : `/settings?section=${tab === 'billing' ? 'billing' : 'profile'}`} replace />;
 }
 
 function PrivateRoute({ children }) {
@@ -128,13 +142,9 @@ export default function App() {
       // The reliable signal that it's a real login (not a refresh) is that the
       // user is currently on /auth — that's where both OAuth and magic-link
       // callbacks redirect to.
-      if (event === 'SIGNED_IN' && window.location.pathname === '/auth') {
-        if (!data.user.onboardingComplete) {
-          navigate('/onboarding');
-        } else {
-          navigate('/home');
-        }
-      }
+      // Everyone lands on the launcher: Noctus 2 needs no business profile
+      // up front — the first app is the onboarding.
+      if (event === 'SIGNED_IN' && window.location.pathname === '/auth') navigate('/home');
     } catch (e) {
       console.error('Sync error:', e);
     }
@@ -159,40 +169,32 @@ export default function App() {
       <Route path="/" element={<RootRedirect />} />
       <Route path="/auth" element={<AuthPage />} />
       <Route path="/pricing" element={<PublicPricingPage />} />
-      <Route path="/share/agent/:agentId" element={<PublicAgentPage />} />
-      <Route path="/setup-profile" element={
-        <PrivateRoute><ProfileSetupPage /></PrivateRoute>
-      } />
-      <Route path="/onboarding" element={
-        <PrivateRoute><OnboardingPage /></PrivateRoute>
-      } />
-      <Route element={
-        <PrivateRoute><AppShell /></PrivateRoute>
-      }>
-        <Route path="/home"                          element={<HomePage />} />
-        <Route path="/discover"                      element={<DiscoverPage />} />
-        <Route path="/discover/:agentId"             element={<MarketplaceAgentPage />} />
-        {/* My Agents holds the workers; Tools holds the workflows they call.
-            The :workerId catch-all is last so it can't swallow /tools. */}
-        <Route path="/my-agents"                     element={<MyAgentsPage />} />
-        <Route path="/my-agents/:workerId"           element={<WorkerDetailPage />} />
-        <Route path="/tools"                         element={<ToolsPage />} />
-        <Route path="/tools/spark/:sparkId"          element={<SparkDetailPage />} />
-        <Route path="/tools/:instanceId"             element={<AgentDetailPage />} />
-        <Route path="/activity"                      element={<ActivityPage />} />
-        <Route path="/connections"                   element={<ConnectionsPage />} />
-        {/* Not in the sidebar — Settings is the way in — but this is a real
-            page, not a redirect. Settings' billing section links out to it
-            (e.g. "View all charges"), and bouncing that back to /settings
-            made the link a no-op. */}
-        <Route path="/billing"                       element={<BillingPage />} />
-        <Route path="/publish"                       element={<PublishPage />} />
-        <Route path="/profile"                       element={<ProfilePage />} />
-        <Route path="/settings"                      element={<SettingsPage />} />
-        <Route path="/goals"                         element={<GoalsPage />} />
-        <Route path="/company"                       element={<CompanyPage />} />
-        <Route path="/quick-create"                  element={<QuickCreatePage />} />
+      <Route element={<PrivateRoute><Shell /></PrivateRoute>}>
+        <Route path="/home"               element={<Home />} />
+        <Route path="/build"              element={<Build />} />
+        <Route path="/explore"            element={<Explore />} />
+        <Route path="/explore/:appId"     element={<Listing />} />
+        <Route path="/apps"               element={<MyApps />} />
+        <Route path="/apps/:id"           element={<AppPage />} />
+        <Route path="/settings"           element={<Settings />} />
+        <Route path="/publish"            element={<Publish />} />
+        <Route path="/u/:handle"          element={<Creator />} />
+        <Route path="/profile"            element={<LegacyProfile />} />
+        <Route path="/learning"           element={<Learning />} />
+        <Route path="/connections"        element={<ToIntegrations />} />
+        <Route path="/billing"            element={<BillingPage />} />
+        {/* Tools — workflows and the node editor, carried over from Noctus 1. */}
+        <Route path="/tools"              element={<ToolsPage />} />
+        <Route path="/tools/spark/:sparkId" element={<SparkDetailPage />} />
+        <Route path="/tools/:instanceId"  element={<AgentDetailPage />} />
+        <Route path="/discover"           element={<DiscoverPage />} />
+        <Route path="/discover/:agentId"  element={<MarketplaceAgentPage />} />
       </Route>
+      {/* Old paths that moved. */}
+      <Route path="/onboarding"   element={<Navigate to="/home" replace />} />
+      <Route path="/setup-profile" element={<Navigate to="/settings?section=profile" replace />} />
+      <Route path="/my-agents/*"  element={<Navigate to="/tools" replace />} />
+      <Route path="/quick-create" element={<Navigate to="/home?focus=1" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
     </ErrorBoundary>

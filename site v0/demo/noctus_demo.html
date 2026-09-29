@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Noctus demo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+/* Noctus demo film, 1920×1080. Every frame is render(t): scenes are pure
+   functions of time, so render.mjs can capture it frame by frame. Open this
+   file in a browser to watch it play live. */
+:root {
+  --bg: #000; --text: #f8fafc; --sub: rgba(255,255,255,.62); --dim: rgba(255,255,255,.38); --faint: rgba(255,255,255,.07);
+  --line: rgba(255,255,255,.10); --glass: linear-gradient(165deg, rgba(30,32,40,.94), rgba(16,17,23,.96));
+  --acc: #5b8aff;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { background: #000; overflow: hidden; }
+body { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color: var(--text); -webkit-font-smoothing: antialiased; }
+#stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: radial-gradient(1200px 700px at 70% -10%, rgba(91,138,255,.10), transparent 60%), #000; }
+.scene { position: absolute; inset: 0; opacity: 0; }
+.center { display: grid; place-items: center; text-align: center; }
+.big { font-size: 76px; font-weight: 800; letter-spacing: -.035em; line-height: 1.08; }
+.mid { font-size: 44px; font-weight: 700; letter-spacing: -.025em; line-height: 1.2; color: var(--sub); }
+.grad { background: linear-gradient(100deg, #fff 20%, #9db4ff 60%, #c4b5fd); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.stars { position: absolute; inset: 0; background-image:
+  radial-gradient(1px 1px at 12% 22%, rgba(255,255,255,.5), transparent 60%), radial-gradient(1px 1px at 78% 14%, rgba(255,255,255,.4), transparent 60%),
+  radial-gradient(1.5px 1.5px at 44% 66%, rgba(255,255,255,.35), transparent 60%), radial-gradient(1px 1px at 88% 72%, rgba(255,255,255,.4), transparent 60%),
+  radial-gradient(1px 1px at 24% 84%, rgba(255,255,255,.3), transparent 60%), radial-gradient(1px 1px at 62% 34%, rgba(255,255,255,.3), transparent 60%); }
+
+/* ── App shell ───────────────────────────────────────────── */
+.shell { position: absolute; inset: 30px 42px; zoom: 1.2; border-radius: 22px; overflow: hidden; border: 1px solid var(--line); background: #050608; display: grid; grid-template-columns: 250px 1fr; box-shadow: 0 40px 120px rgba(0,0,0,.6); }
+.side { border-right: 1px solid var(--line); padding: 22px 16px; display: flex; flex-direction: column; gap: 6px; background: #07080b; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 19px; letter-spacing: .02em; margin: 0 6px 18px; }
+.brand img { width: 30px; height: 30px; border-radius: 8px; }
+.nav { display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 10px; color: var(--sub); font-size: 15px; font-weight: 500; }
+.nav.on { background: #fff; color: #000; font-weight: 600; }
+.nav i { width: 16px; height: 16px; border: 1.8px solid currentColor; border-radius: 5px; opacity: .8; }
+.rec-h { font-size: 11px; font-weight: 700; letter-spacing: .1em; color: var(--dim); margin: 18px 10px 6px; }
+.rec { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 9px; font-size: 14px; color: var(--sub); }
+.rec b { width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; font-size: 12px; color: #fff; }
+.main { position: relative; overflow: hidden; }
+.launch { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 26px; }
+.launch h1 { font-size: 46px; font-weight: 800; letter-spacing: -.03em; }
+.pbox { width: 1060px; min-height: 126px; border-radius: 18px; border: 1px solid rgba(255,255,255,.16); background: var(--glass); padding: 24px 26px 60px; font-size: 25px; line-height: 1.4; position: relative; box-shadow: 0 0 0 6px rgba(91,138,255,.06); }
+.pbox .caret { display: inline-block; width: 2px; height: 28px; background: var(--acc); vertical-align: -5px; margin-left: 2px; }
+.pbox .go { position: absolute; right: 16px; bottom: 14px; padding: 10px 20px; border-radius: 12px; background: #fff; color: #000; font-weight: 700; font-size: 17px; }
+.steps { width: 560px; border-radius: 16px; border: 1px solid var(--line); background: var(--glass); padding: 10px 0; }
+.step { display: flex; align-items: center; gap: 14px; padding: 12px 22px; font-size: 19px; color: var(--dim); }
+.step .ck { width: 22px; height: 22px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25); display: grid; place-items: center; font-size: 13px; color: transparent; }
+.step.on { color: var(--text); } .step.done .ck { background: #3fc47a; border-color: #3fc47a; color: #04120a; }
+
+/* Top prompt bar inside the app (montage) */
+.top { position: absolute; left: 28px; right: 28px; top: 22px; height: 64px; border-radius: 14px; border: 1px solid rgba(255,255,255,.14); background: var(--glass); display: flex; align-items: center; gap: 14px; padding: 0 20px; font-size: 21px; }
+.top .sl { font-family: 'JetBrains Mono', monospace; color: var(--dim); }
+.top .caret { display: inline-block; width: 2px; height: 24px; background: var(--acc); vertical-align: -4px; }
+
+/* Dashboards */
+.dash { position: absolute; left: 28px; right: 28px; top: 106px; bottom: 26px; display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: min-content; gap: 16px; align-content: start; }
+.dash.hero { top: 26px; }
+.w { border-radius: 16px; border: 1px solid var(--line); background: var(--glass); overflow: hidden; }
+.c1 { grid-column: span 1; } .c2 { grid-column: span 2; } .c3 { grid-column: span 3; } .c4 { grid-column: 1 / -1; }
+.wh { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--line); font-size: 15px; font-weight: 700; }
+.wh::before { content: ''; width: 3px; height: 15px; border-radius: 2px; background: var(--acc); }
+.wh small { margin-left: auto; font-weight: 500; color: var(--dim); font-size: 13px; }
+.wb { padding: 12px 18px 16px; }
+.banner { display: flex; align-items: center; gap: 18px; padding: 20px 24px; background: linear-gradient(110deg, color-mix(in srgb, var(--acc) 38%, #0b0c10), #0b0c10 70%); }
+.tile { width: 56px; height: 56px; border-radius: 15px; background: var(--acc); display: grid; place-items: center; font-size: 26px; flex-shrink: 0; }
+.banner h2 { font-size: 27px; font-weight: 800; letter-spacing: -.02em; }
+.banner p { color: var(--sub); font-size: 16px; margin-top: 3px; }
+.banner .bb { margin-left: auto; display: flex; gap: 10px; }
+.btn { padding: 9px 16px; border-radius: 11px; font-size: 15px; font-weight: 600; border: 1px solid var(--line); background: rgba(255,255,255,.05); color: var(--text); white-space: nowrap; }
+.btn.acc { background: var(--acc); border-color: transparent; color: #fff; }
+.btn.w { background: #fff; color: #000; border-color: #fff; }
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); }
+.kpi { padding: 16px 22px; border-left: 1px solid var(--line); } .kpi:first-child { border-left: 0; }
+.kpi .l { font-size: 13px; color: var(--dim); } .kpi .v { font-size: 34px; font-weight: 800; letter-spacing: -.03em; margin-top: 2px; } .kpi .s { font-size: 13px; color: var(--sub); }
+.tag { display: inline-block; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px; }
+.rd { background: rgba(239,106,106,.16); color: #f38a8a; } .am { background: rgba(229,161,58,.16); color: #f0b35a; } .gr { background: rgba(63,196,122,.16); color: #5fd695; } .bl { background: rgba(91,138,255,.16); color: #8fa9ff; } .vi { background: rgba(167,139,250,.18); color: #c4b5fd; }
+.kan { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; padding: 14px 16px; }
+.kan.k4 { grid-template-columns: repeat(4, 1fr); }
+.kh { font-size: 12px; font-weight: 700; letter-spacing: .08em; color: var(--dim); margin-bottom: 8px; display: flex; justify-content: space-between; }
+.kc { border-radius: 11px; background: rgba(255,255,255,.04); border: 1px solid var(--line); padding: 11px 12px; margin-bottom: 8px; font-size: 15px; font-weight: 600; }
+.kc .m { font-size: 12.5px; color: var(--dim); font-weight: 500; margin: 3px 0 6px; }
+.li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--faint); font-size: 15.5px; } .li:first-child { border-top: 0; }
+.li .d { font-family: 'JetBrains Mono', monospace; font-size: 13px; color: var(--dim); width: 104px; flex-shrink: 0; }
+.li .g { flex: 1; min-width: 0; } .li .g small { display: block; color: var(--dim); font-size: 12.5px; }
+.ring { display: grid; place-items: center; padding: 16px 0 18px; }
+.ring svg { width: 150px; height: 150px; }
+.ring .rl { font-size: 15px; font-weight: 700; margin-top: 8px; } .ring .rs { font-size: 13px; color: var(--sub); }
+.agent { display: flex; gap: 12px; align-items: center; padding: 11px 0; border-top: 1px solid var(--faint); } .agent:first-child { border-top: 0; }
+.agent .ai { width: 34px; height: 34px; border-radius: 10px; background: color-mix(in srgb, var(--acc) 22%, transparent); color: var(--acc); display: grid; place-items: center; font-size: 17px; }
+.agent b { font-size: 15.5px; } .agent small { display: block; color: var(--dim); font-size: 13px; }
+.agent .when { margin-left: auto; font-size: 12px; color: var(--sub); font-family: 'JetBrains Mono', monospace; }
+.approve { position: absolute; right: 50px; bottom: 44px; width: 560px; border-radius: 18px; border: 1px solid color-mix(in srgb, var(--acc) 55%, transparent); background: #0e1016; box-shadow: 0 30px 80px rgba(0,0,0,.7), 0 0 0 6px color-mix(in srgb, var(--acc) 12%, transparent); padding: 20px 22px; }
+.approve .k { font-size: 13px; font-weight: 700; color: var(--acc); letter-spacing: .06em; }
+.approve h3 { font-size: 22px; margin: 6px 0 12px; }
+.evs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px; }
+.ev { border-radius: 10px; background: color-mix(in srgb, var(--acc) 14%, transparent); padding: 8px 10px; font-size: 13px; } .ev b { display: block; font-size: 12px; color: var(--sub); font-weight: 600; }
+.toast { position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); padding: 14px 22px; border-radius: 14px; background: #fff; color: #000; font-weight: 700; font-size: 18px; box-shadow: 0 20px 60px rgba(0,0,0,.5); white-space: nowrap; }
+.cursor { position: absolute; width: 28px; height: 28px; left: 0; top: 0; pointer-events: none; z-index: 50; filter: drop-shadow(0 4px 8px rgba(0,0,0,.6)); }
+.cursor .click { position: absolute; left: -16px; top: -16px; width: 60px; height: 60px; border-radius: 50%; border: 3px solid rgba(255,255,255,.8); opacity: 0; }
+.chart svg { width: 100%; height: 170px; display: block; }
+.stepper { display: flex; align-items: center; gap: 0; padding: 20px 26px; }
+.stp { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 600; color: var(--dim); }
+.stp .n { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; border: 2px solid rgba(255,255,255,.2); font-size: 14px; }
+.stp.done { color: var(--text); } .stp.done .n { background: var(--acc); border-color: var(--acc); color: #000; }
+.stp.now { color: var(--text); } .stp.now .n { border-color: var(--acc); color: var(--acc); }
+.bar-l { flex: 1; height: 2px; background: rgba(255,255,255,.12); margin: 0 14px; } .bar-l.done { background: var(--acc); }
+.site { margin: 14px 16px 16px; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: #fbfbf8; color: #111; }
+.site .nb { display: flex; gap: 6px; padding: 8px 12px; background: #eee; } .site .nb i { width: 10px; height: 10px; border-radius: 50%; background: #ccc; }
+.site .hero-s { padding: 28px 26px; background: linear-gradient(120deg, #fff7ed, #fff); }
+.site h4 { font-size: 30px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; } .site p { font-size: 15px; color: #555; margin: 8px 0 14px; }
+.site .cta { display: inline-block; padding: 9px 16px; border-radius: 10px; background: #111; color: #fff; font-weight: 700; font-size: 14px; }
+.cal { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; padding: 14px 16px 16px; }
+.day h5 { font-size: 13px; letter-spacing: .08em; color: var(--dim); margin-bottom: 8px; }
+.blk { border-radius: 9px; padding: 8px 10px; font-size: 13.5px; font-weight: 600; margin-bottom: 7px; } .blk small { display: block; font-weight: 500; opacity: .75; font-size: 12px; }
+.b-class { background: rgba(91,138,255,.2); } .b-work { background: rgba(229,161,58,.2); } .b-gym { background: rgba(63,196,122,.2); } .b-study { background: rgba(167,139,250,.22); }
+.stat { padding: 18px 20px; } .stat .v { font-size: 44px; font-weight: 800; letter-spacing: -.03em; } .stat .l { font-size: 15px; color: var(--sub); margin-top: 2px; }
+.path { display: flex; flex-direction: column; gap: 0; padding: 10px 18px 14px; }
+.pn { display: flex; align-items: center; gap: 12px; padding: 8px 0; font-size: 15.5px; } .pn .dot { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25); flex-shrink: 0; }
+.pn.done .dot { background: var(--acc); border-color: var(--acc); } .pn.now .dot { border-color: var(--acc); box-shadow: 0 0 0 5px color-mix(in srgb, var(--acc) 25%, transparent); }
+.heat { display: grid; grid-template-columns: repeat(18, 1fr); grid-template-rows: repeat(7, 1fr); grid-auto-flow: column; gap: 4px; padding: 16px 18px 18px; height: 190px; }
+.heat i { border-radius: 4px; background: rgba(255,255,255,.06); }
+.ask { position: absolute; left: 28px; right: 28px; bottom: 24px; height: 60px; border-radius: 14px; border: 1px solid rgba(255,255,255,.16); background: #0e1016; display: flex; align-items: center; padding: 0 18px; font-size: 19px; gap: 12px; }
+.ask .ph { color: var(--dim); }
+.hl { box-shadow: 0 0 0 2px var(--acc), 0 0 40px color-mix(in srgb, var(--acc) 40%, transparent); }
+
+/* Scene label for the montage */
+.label { position: absolute; left: 0; right: 0; bottom: 0; z-index: 40; padding: 120px 72px 52px; background: linear-gradient(transparent, rgba(0,0,0,.88) 60%); }
+.label .k { font-size: 16px; font-weight: 800; letter-spacing: .28em; color: var(--acc); }
+.label .t { font-size: 40px; font-weight: 800; letter-spacing: -.02em; margin-top: 6px; text-shadow: 0 6px 30px rgba(0,0,0,.9); }
+
+/* Grid of systems */
+.minis { position: absolute; left: 160px; right: 160px; top: 300px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 34px; }
+.mini { height: 280px; border-radius: 18px; border: 1px solid var(--line); background: var(--glass); overflow: hidden; position: relative; }
+.mini .mb { height: 70px; background: linear-gradient(110deg, color-mix(in srgb, var(--c) 45%, #0b0c10), #0b0c10); display: flex; align-items: center; gap: 12px; padding: 0 18px; font-weight: 800; font-size: 19px; }
+.mini .mb i { width: 34px; height: 34px; border-radius: 10px; background: var(--c); }
+.mini .mg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 12px; }
+.mini .mg span { height: 44px; border-radius: 8px; background: rgba(255,255,255,.06); }
+.mini .mg span.x2 { grid-column: span 2; height: 80px; } .mini .mg span.acc { background: color-mix(in srgb, var(--c) 30%, transparent); }
+.mini .ml { position: absolute; left: 18px; bottom: 14px; font-size: 13px; font-weight: 800; letter-spacing: .24em; color: var(--c); }
+
+/* Work, pricing */
+.cards3 { position: absolute; left: 110px; right: 110px; top: 380px; zoom: 1.18; display: grid; grid-template-columns: repeat(3, 1fr); gap: 30px; }
+.oc { border-radius: 18px; border: 1px solid var(--line); background: var(--glass); padding: 24px; min-height: 360px; }
+.oc .k { font-size: 13px; font-weight: 800; letter-spacing: .14em; color: var(--sub); }
+.oc h3 { font-size: 24px; margin: 10px 0 14px; letter-spacing: -.01em; }
+.oc .mail { border-radius: 12px; background: rgba(255,255,255,.04); border: 1px solid var(--line); padding: 14px; font-size: 15px; line-height: 1.5; color: var(--sub); }
+.oc .mail b { color: var(--text); }
+.oc .row { display: flex; justify-content: space-between; padding: 9px 0; border-top: 1px solid var(--faint); font-size: 15.5px; } .oc .row:first-child { border-top: 0; }
+.oc .row span:last-child { font-family: 'JetBrains Mono', monospace; color: #5fd695; }
+.oc .acts { margin-top: 16px; display: flex; gap: 10px; }
+.plans { position: absolute; left: 250px; right: 250px; top: 380px; zoom: 1.2; display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; }
+.plan { border-radius: 20px; border: 1px solid var(--line); background: var(--glass); padding: 30px; }
+.plan.pop { border-color: #5b8aff; box-shadow: 0 0 0 1px #5b8aff inset, 0 0 60px rgba(91,138,255,.25); }
+.plan .pn2 { font-size: 20px; font-weight: 800; } .plan .pp { font-size: 58px; font-weight: 800; letter-spacing: -.03em; margin: 8px 0; } .plan .pp span { font-size: 18px; color: var(--dim); font-weight: 600; letter-spacing: 0; }
+.plan .pd { font-size: 16px; color: var(--sub); line-height: 1.5; }
+.logo-end { width: 120px; height: 120px; border-radius: 30px; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="stars"></div>
+
+  <!-- 1 · Hook -->
+  <section class="scene center" id="s-intro">
+    <div>
+      <div class="mid" id="i1">Every app makes you learn how it works.</div>
+      <div class="big" id="i2" style="margin-top:26px">What if you just said what you’re trying to do,</div>
+      <div class="big grad" id="i3">and it built the system for you?</div>
+    </div>
+  </section>
+
+  <!-- 2–3 · The app: hero build and montage -->
+  <section class="scene" id="s-app">
+    <div class="shell">
+      <aside class="side">
+        <div class="brand"><img src="../../Frontend/public/noctusg_logo2_180.png" alt="">NOCTUS</div>
+        <div class="nav on"><i></i>Home</div><div class="nav"><i></i>Explore</div><div class="nav"><i></i>My Apps</div>
+        <div class="rec-h">RECENT</div>
+        <div id="recent"></div>
+      </aside>
+      <div class="main" id="main">
+        <div class="launch" id="launch">
+          <h1>What are you trying to accomplish?</h1>
+          <div class="pbox"><span id="ptext"></span><span class="caret" id="pcaret"></span><span class="go" id="pgo">Build →</span></div>
+          <div class="steps" id="steps">
+            <div class="step"><span class="ck">✓</span>Understanding your goal</div>
+            <div class="step"><span class="ck">✓</span>Finding what usually slips</div>
+            <div class="step"><span class="ck">✓</span>Designing your dashboard</div>
+            <div class="step"><span class="ck">✓</span>Writing your agents</div>
+            <div class="step"><span class="ck">✓</span>Connecting Google Calendar</div>
+          </div>
+        </div>
+        <div class="top" id="top"><span class="sl">›</span><span id="ttext"></span><span class="caret" id="tcaret"></span></div>
+
+        <!-- Study (hero) -->
+        <div class="dash hero" id="d-study" style="--acc:#5b8aff">
+          <div class="w c4 banner"><div class="tile">🎓</div><div><h2>Semester Command Center</h2><p>4 courses · 3 assignments · midterm in 6 days</p></div><div class="bb"><span class="btn acc">Plan my week</span><span class="btn">Quiz me</span></div></div>
+          <div class="w c4 kpis"><div class="kpi"><div class="l">Due this week</div><div class="v">3</div><div class="s">next: Lab report · Thu</div></div><div class="kpi"><div class="l">Midterm</div><div class="v">6 days</div><div class="s">Calc II · Oct 5</div></div><div class="kpi"><div class="l">Study planned</div><div class="v">9 h</div><div class="s">across 6 blocks</div></div><div class="kpi"><div class="l">On track</div><div class="v">82%</div><div class="s">+14% this week</div></div></div>
+          <div class="w c2"><div class="wh">Assignments<small>by status</small></div><div class="kan">
+            <div><div class="kh">TO DO<span>1</span></div><div class="kc">Problem set 4<div class="m">CALC 201 · Fri</div><span class="tag bl">Normal</span></div></div>
+            <div><div class="kh">DOING<span>2</span></div><div class="kc">Lab report<div class="m">BIO 110 · Thu</div><span class="tag rd">Urgent</span></div><div class="kc">Essay draft<div class="m">ENG 105 · Mon</div><span class="tag am">Soon</span></div></div>
+            <div><div class="kh">DONE<span>1</span></div><div class="kc">Reading ch. 5<div class="m">PSYCH 101</div><span class="tag gr">Done</span></div></div>
+          </div></div>
+          <div class="w c1"><div class="wh">Study plan</div><div class="wb">
+            <div class="li"><span class="d">MON 4PM</span><span class="g">Calc review<small>2 h · midterm</small></span></div>
+            <div class="li"><span class="d">TUE 7PM</span><span class="g">Lab report<small>1 h · due Thu</small></span></div>
+            <div class="li"><span class="d">WED 4PM</span><span class="g">Practice exam<small>1.5 h</small></span></div>
+          </div></div>
+          <div class="w c1"><div class="wh">Midterm readiness</div><div class="ring"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="48" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="12"/><circle id="ringv" cx="60" cy="60" r="48" fill="none" stroke="#5b8aff" stroke-width="12" stroke-linecap="round" stroke-dasharray="0 302" transform="rotate(-90 60 60)"/><text id="ringt" x="60" y="68" text-anchor="middle" fill="#fff" font-size="26" font-weight="800" font-family="Plus Jakarta Sans">0%</text></svg><div class="rl">Calc II</div><div class="rs">up from 41% on Monday</div></div></div>
+          <div class="w c4"><div class="wh">Your agents<small>working in the background</small></div><div class="wb" style="display:grid;grid-template-columns:repeat(3,1fr);gap:0 28px">
+            <div class="agent"><span class="ai">◷</span><div><b>Study Planner</b><small>Blocks study time before every deadline</small></div><span class="when">SUN 6PM</span></div>
+            <div class="agent"><span class="ai">!</span><div><b>Deadline Watch</b><small>Warns you 3 days before anything’s due</small></div><span class="when">DAILY 8AM</span></div>
+            <div class="agent"><span class="ai">?</span><div><b>Quiz Coach</b><small>Quizzes you from your own notes</small></div><span class="when">ON ASK</span></div>
+          </div></div>
+          <div class="approve" id="approve"><div class="k">STUDY PLANNER · NEEDS YOUR OK</div><h3>Add 6 study blocks to Google Calendar?</h3>
+            <div class="evs"><div class="ev"><b>Mon 4–6pm</b>Calc review</div><div class="ev"><b>Tue 7–8pm</b>Lab report</div><div class="ev"><b>Wed 4–5:30</b>Practice exam</div></div>
+            <div style="display:flex;gap:10px"><span class="btn acc" id="approveBtn">Add to calendar</span><span class="btn">Edit</span></div></div>
+          <div class="toast" id="toast1">✓ 6 study blocks added to Google Calendar</div>
+        </div>
+
+        <!-- Research -->
+        <div class="dash" id="d-research" style="--acc:#2dd4bf">
+          <div class="w c4 banner"><div class="tile">🔎</div><div><h2>AI Agent Market Scan</h2><p>24 sources read · 11 competitors mapped · updated today</p></div><div class="bb"><span class="btn acc">Dig deeper</span></div></div>
+          <div class="w c2"><div class="wh">Competitors<small>11</small></div><div class="wb">
+            <div class="li"><span class="g">Horizontal copilots<small>crowded · big players</small></span><span class="tag rd">Saturated</span></div>
+            <div class="li"><span class="g">Dev-tool agents<small>fast-growing, well funded</small></span><span class="tag am">Contested</span></div>
+            <div class="li"><span class="g">SMB back-office agents<small>few serious players</small></span><span class="tag gr">Open</span></div>
+            <div class="li"><span class="g">Vertical agents for clinics<small>regulated, slow buyers</small></span><span class="tag bl">Niche</span></div>
+          </div></div>
+          <div class="w c2"><div class="wh">Opportunity worth pursuing<small>3 signals</small></div><div class="wb" style="font-size:16px;line-height:1.55;color:var(--sub)">
+            <div style="font-size:24px;font-weight:800;color:var(--text);letter-spacing:-.02em;margin-bottom:8px">Bookkeeping agents for 1–10 person businesses</div>
+            Search demand up 3× in a year, owners spend ~5 h a week on it, and no product owns the category yet.
+            <div style="margin-top:12px;display:flex;gap:8px"><span class="tag gr">Evidence: 9 sources</span><span class="tag bl">Next: interview 5 owners</span></div></div></div>
+          <div class="w c3 chart"><div class="wh">Mentions of “AI bookkeeping” per month</div><svg viewBox="0 0 900 170" preserveAspectRatio="none"><polygon points="0,165 0,150 90,146 180,140 270,132 360,126 450,110 540,96 630,74 720,52 810,34 900,14 900,165" fill="rgba(45,212,191,.16)"/><polyline points="0,150 90,146 180,140 270,132 360,126 450,110 540,96 630,74 720,52 810,34 900,14" fill="none" stroke="#2dd4bf" stroke-width="4"/></svg></div>
+          <div class="w c1"><div class="wh">Follow-ups</div><div class="wb"><div class="li"><span class="g">Interview 5 owners</span></div><div class="li"><span class="g">Size the market</span></div><div class="li"><span class="g">Pricing teardown</span></div></div></div>
+        </div>
+
+        <!-- Launch -->
+        <div class="dash" id="d-launch" style="--acc:#f59e0b">
+          <div class="w c4 banner"><div class="tile">🚀</div><div><h2>Launch HQ: Lumen</h2><p>Launch in 12 days · 9 of 16 tasks done</p></div><div class="bb"><span class="btn acc">Draft launch post</span></div></div>
+          <div class="w c4 stepper"><div class="stp done"><span class="n">✓</span>Idea</div><div class="bar-l done"></div><div class="stp done"><span class="n">✓</span>Market</div><div class="bar-l done"></div><div class="stp done"><span class="n">✓</span>Positioning</div><div class="bar-l done"></div><div class="stp now"><span class="n">4</span>Landing page</div><div class="bar-l"></div><div class="stp"><span class="n">5</span>Launch</div></div>
+          <div class="w c2"><div class="wh">Landing page draft<small>written by your Copywriter agent</small></div><div class="site"><div class="nb"><i></i><i></i><i></i></div><div class="hero-s"><h4>Close your books<br>in minutes, not weekends.</h4><p>Lumen reads your receipts and bank feed, and does the bookkeeping for you.</p><span class="cta">Start free trial</span></div></div></div>
+          <div class="w c2"><div class="wh">Launch checklist<small>9/16</small></div><div class="wb">
+            <div class="li"><span class="tag gr">Done</span><span class="g">Positioning & pricing</span></div>
+            <div class="li"><span class="tag am">Doing</span><span class="g">Landing page live<small>today</small></span></div>
+            <div class="li"><span class="tag bl">Next</span><span class="g">Product Hunt listing<small>Thu</small></span></div>
+            <div class="li"><span class="tag bl">Next</span><span class="g">Email 40 early users<small>drafts ready</small></span></div>
+          </div></div>
+        </div>
+
+        <!-- Week -->
+        <div class="dash" id="d-week" style="--acc:#38bdf8">
+          <div class="w c4 banner"><div class="tile">🗓</div><div><h2>My Week</h2><p>School, work, gym and 7 to-dos, in one plan</p></div><div class="bb"><span class="btn acc">Replan</span></div></div>
+          <div class="w c3"><div class="wh">This week<small>synced with Google Calendar</small></div><div class="cal">
+            <div class="day"><h5>MON</h5><div class="blk b-gym">Gym<small>7–8am</small></div><div class="blk b-class">Calc lecture<small>10am</small></div><div class="blk b-study">Study<small>4–6pm</small></div></div>
+            <div class="day"><h5>TUE</h5><div class="blk b-work">Shift<small>12–6pm</small></div><div class="blk b-study">Lab report<small>7pm</small></div></div>
+            <div class="day"><h5>WED</h5><div class="blk b-gym">Gym<small>7am · moved</small></div><div class="blk b-class">Bio lab<small>1pm</small></div><div class="blk b-work">Shift<small>5–9pm</small></div></div>
+            <div class="day"><h5>THU</h5><div class="blk b-class">Lectures<small>9am–2pm</small></div><div class="blk b-study">Essay<small>3pm</small></div></div>
+            <div class="day"><h5>FRI</h5><div class="blk b-gym">Gym<small>7am</small></div><div class="blk b-work">Shift<small>12–8pm</small></div></div>
+          </div></div>
+          <div class="w c1"><div class="wh">To-dos<small>7</small></div><div class="wb"><div class="li"><span class="tag rd">Today</span><span class="g">Pay phone bill</span></div><div class="li"><span class="tag am">Wed</span><span class="g">Book dentist</span></div><div class="li"><span class="tag bl">Fri</span><span class="g">Groceries</span></div></div></div>
+          <div class="w c4 wb" style="padding:16px 20px;font-size:17px;color:var(--sub)"><span class="tag bl" style="margin-right:10px">Adjusted</span>Your Wednesday shift moved, so gym went to 7am and study to Tuesday night. Nothing overlaps.</div>
+        </div>
+
+        <!-- Career -->
+        <div class="dash" id="d-career" style="--acc:#a78bfa">
+          <div class="w c4 banner"><div class="tile">💼</div><div><h2>Internship Hunt</h2><p>Summer 2027 · product & engineering roles</p></div><div class="bb"><span class="btn acc">Find roles</span><span class="btn">Mock interview</span></div></div>
+          <div class="w c1 stat"><div class="v" style="color:#f38a8a">3</div><div class="l">applications due this week</div></div>
+          <div class="w c1 stat"><div class="v" style="color:#c4b5fd">5</div><div class="l">people worth contacting</div></div>
+          <div class="w c1 stat"><div class="v" style="color:#f0b35a">2</div><div class="l">skill gaps to close</div></div>
+          <div class="w c1 stat"><div class="v" style="color:#5fd695">1</div><div class="l">interview to prepare</div></div>
+          <div class="w c4"><div class="wh">Applications<small>14</small></div><div class="kan k4">
+            <div><div class="kh">SAVED<span>6</span></div><div class="kc">Atlas Robotics<div class="m">Product intern · due Fri</div><span class="tag rd">Due soon</span></div></div>
+            <div><div class="kh">APPLIED<span>5</span></div><div class="kc">Northwind<div class="m">SWE intern · 9 days ago</div><span class="tag am">Follow up</span></div></div>
+            <div><div class="kh">INTERVIEW<span>2</span></div><div class="kc">Lumen Labs<div class="m">PM intern · Thu 2pm</div><span class="tag vi">Prep ready</span></div></div>
+            <div><div class="kh">OFFER<span>1</span></div><div class="kc">Brightside<div class="m">Data intern</div><span class="tag gr">Offer</span></div></div>
+          </div></div>
+        </div>
+
+        <!-- Python -->
+        <div class="dash" id="d-python" style="--acc:#34d399">
+          <div class="w c4 banner"><div class="tile">🐍</div><div><h2>Python in 12 Weeks</h2><p>Goal: build and ship your own app · week 4 of 12</p></div><div class="bb"><span class="btn acc">Today’s lesson</span></div></div>
+          <div class="w c1" id="py-new" style="display:none"><div class="wh">Loops: extra practice<small>new</small></div><div class="wb"><div class="li"><span class="tag gr">Set 1</span><span class="g">for-loops, 8 exercises</span></div><div class="li"><span class="tag gr">Set 2</span><span class="g">while & break</span></div><div class="li"><span class="tag bl">Then</span><span class="g">Retry lesson 7</span></div></div></div>
+          <div class="w c1"><div class="wh">Curriculum</div><div class="path">
+            <div class="pn done"><span class="dot"></span>Basics & types</div><div class="pn done"><span class="dot"></span>Functions</div><div class="pn now"><span class="dot"></span>Loops</div><div class="pn"><span class="dot"></span>Files & data</div><div class="pn"><span class="dot"></span>Your first app</div></div></div>
+          <div class="w c2"><div class="wh">Practice streak<small>23 days</small></div><div class="heat" id="heat"></div></div>
+          <div class="w c1" id="py-proj"><div class="wh">Projects</div><div class="wb"><div class="li"><span class="tag gr">Done</span><span class="g">Tip calculator</span></div><div class="li"><span class="tag am" id="projTag">This week</span><span class="g">To-do CLI</span></div><div class="li"><span class="tag bl">Week 9</span><span class="g">Your own app</span></div></div></div>
+          <div class="toast" id="toast2">Plan adjusted: +2 loop practice sets, project moved a week</div>
+        </div>
+        <div class="ask" id="ask"><span class="ph" id="askph">Ask this app anything…</span><span id="asktext"></span></div>
+      </div>
+    </div>
+    <svg class="cursor" id="cursor" viewBox="0 0 24 24"><path d="M3 2l7 19 2.5-7.5L20 11z" fill="#fff" stroke="#000" stroke-width="1.2"/></svg>
+    <div class="label" id="label"><div class="k" id="lk"></div><div class="t" id="lt"></div></div>
+  </section>
+
+  <!-- 4 · Same intelligence, different system -->
+  <section class="scene" id="s-grid">
+    <div class="center" style="position:absolute;left:0;right:0;top:120px"><div class="big" style="font-size:64px">Same intelligence.<br><span class="grad">A different system for every goal.</span></div></div>
+    <div class="minis" id="minis"></div>
+  </section>
+
+  <!-- 5 · It does the work -->
+  <section class="scene" id="s-work">
+    <div class="center" style="position:absolute;left:0;right:0;top:130px"><div class="big" style="font-size:64px">It doesn’t just plan.<br><span class="grad">It does the work.</span></div></div>
+    <div class="cards3">
+      <div class="oc" id="oc1"><div class="k">DRAFTED FOR YOU</div><h3>Follow-up to your interviewer</h3><div class="mail"><b>To:</b> Maya Chen<br><b>Subject:</b> Thank you, and one idea<br><br>Hi Maya, thanks for walking me through Lumen’s roadmap today…</div><div class="acts"><span class="btn acc" style="--acc:#a78bfa">Send</span><span class="btn">Edit</span></div></div>
+      <div class="oc" id="oc2"><div class="k">SCHEDULED FOR YOU</div><h3>6 study blocks before your midterm</h3><div class="row"><span>Mon · Calc review</span><span>4–6pm</span></div><div class="row"><span>Tue · Lab report</span><span>7–8pm</span></div><div class="row"><span>Wed · Practice exam</span><span>4–5:30pm</span></div><div class="acts"><span class="btn acc">Add to calendar</span></div></div>
+      <div class="oc" id="oc3"><div class="k">FILLED IN FOR YOU</div><h3>You typed “AAPL, long, 10:30”</h3><div class="row"><span>Company</span><span>Apple Inc.</span></div><div class="row"><span>Price at 10:30</span><span>$336.55</span></div><div class="row"><span>Now</span><span>$338.40</span></div><div class="row"><span>P&amp;L</span><span>+0.55%</span></div></div>
+    </div>
+  </section>
+
+  <!-- 6 · Offer -->
+  <section class="scene" id="s-price">
+    <div class="center" style="position:absolute;left:0;right:0;top:150px"><div class="big" style="font-size:66px">Start free. <span class="grad">Build your first system today.</span></div></div>
+    <div class="plans">
+      <div class="plan" id="pl1"><div class="pn2">Free</div><div class="pp">$0</div><div class="pd">Build your apps and run your agents. No card needed.</div></div>
+      <div class="plan pop" id="pl2"><div class="pn2">Plus</div><div class="pp">$6<span>/month</span></div><div class="pd">For running your week on Noctus. More agents, more runs, Claude models.</div></div>
+      <div class="plan" id="pl3"><div class="pn2">Pro</div><div class="pp">$15<span>/month</span></div><div class="pd">Heavy automation and the most capable models.</div></div>
+    </div>
+    <div id="cta" style="position:absolute;left:0;right:0;bottom:120px;display:grid;justify-items:center;gap:14px">
+      <span style="padding:18px 38px;border-radius:16px;background:#fff;color:#000;font-weight:800;font-size:28px">Start free at noctusai.org</span>
+      <span style="color:var(--sub);font-size:20px">No card needed. Cancel any time.</span>
+    </div>
+  </section>
+
+  <!-- 7 · Close -->
+  <section class="scene center" id="s-outro">
+    <div>
+      <div class="mid" id="o1" style="color:#fff;font-size:52px;font-weight:800">Stop learning how to use software.</div>
+      <div class="big grad" id="o2" style="margin-top:18px">Tell Noctus what you’re trying to accomplish.</div>
+      <div id="o3" style="margin-top:70px;display:grid;justify-items:center;gap:18px">
+        <img class="logo-end" src="../../Frontend/public/noctusg_logo2_512.png" alt="">
+        <div style="font-size:54px;font-weight:800;letter-spacing:.12em">NOCTUS</div>
+        <div style="font-size:26px;color:var(--sub)">Your objectives. Your system.</div>
+        <div style="font-size:22px;color:var(--dim);font-family:'JetBrains Mono',monospace;margin-top:6px">noctusai.org</div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+// ── Timing helpers ──────────────────────────────────────────────────────────
+const $ = (id) => document.getElementById(id);
+const clamp = (x) => Math.max(0, Math.min(1, x));
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const ease = (x) => 1 - Math.pow(1 - x, 3);
+const inOut = (x) => (x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+/** Opacity + slide/scale for an element that is in from `a` and out from `b`. */
+function vis(el, t, a, b, { d = .45, y = 24, s = 0, x = 0, outD = .35 } = {}) {
+  const i = ease(prog(t, a, a + d)), o = b == null ? 0 : ease(prog(t, b, b + outD));
+  const k = i * (1 - o);
+  el.style.opacity = k;
+  el.style.transform = `translate(${x * (1 - i)}px, ${y * (1 - i) - o * 10}px) scale(${1 - s * (1 - i)})`;
+  el.style.visibility = k <= 0.001 ? 'hidden' : 'visible';
+  return k;
+}
+const typed = (text, t, a, cps = 38) => text.slice(0, Math.max(0, Math.floor((t - a) * cps)));
+const blink = (t) => (Math.floor(t * 2.2) % 2 === 0 ? 1 : 0);
+
+// ── Script (seconds) ────────────────────────────────────────────────────────
+const S = {
+  intro: [0, 6.2],
+  app: [5.9, 50.6],
+  grid: [50.4, 56.8],
+  work: [56.6, 63.2],
+  price: [63, 69],
+  outro: [68.8, 76],
+};
+const END = 76;
+const HERO_PROMPT = 'I have 4 courses, 3 assignments and a midterm next week. Build me a system to get everything done.';
+const MONTAGE = [
+  { id: 'd-research', at: 22.0, end: 27.4, k: 'RESEARCH', t: 'Find me an opportunity worth pursuing.', p: 'Research the AI agent market and find an opportunity worth pursuing.', acc: '#2dd4bf', icon: '🔎', name: 'AI Agent Market Scan' },
+  { id: 'd-launch', at: 27.4, end: 32.8, k: 'LAUNCH', t: 'Help me launch this.', p: 'I’m launching my startup’s website. Build the plan and everything I need.', acc: '#f59e0b', icon: '🚀', name: 'Launch HQ: Lumen' },
+  { id: 'd-week', at: 32.8, end: 38.2, k: 'LIFE', t: 'Organize my week.', p: 'Organize my week around school, work, gym and everything I need to get done.', acc: '#38bdf8', icon: '🗓', name: 'My Week' },
+  { id: 'd-career', at: 38.2, end: 43.8, k: 'CAREER', t: 'Help me land an internship.', p: 'Help me land a great internship.', acc: '#a78bfa', icon: '💼', name: 'Internship Hunt' },
+  { id: 'd-python', at: 43.8, end: 50.6, k: 'LEARN', t: 'Teach me to build software.', p: 'I want to learn Python well enough to build my own software.', acc: '#34d399', icon: '🐍', name: 'Python in 12 Weeks' },
+];
+const RECENT = [{ n: 'Semester Command Center', c: '#5b8aff', i: '🎓', at: 16 }, ...MONTAGE.map(m => ({ n: m.name, c: m.acc, i: m.icon, at: m.at + 2.4 }))];
+
+// ── Static content built once ───────────────────────────────────────────────
+$('recent').innerHTML = RECENT.map((r, i) => `<div class="rec" id="rec${i}"><b style="background:${r.c}">${r.i}</b>${r.n}</div>`).join('');
+$('heat').innerHTML = Array.from({ length: 126 }, (_, i) => { const v = (Math.sin(i * 1.7) + Math.cos(i * .63) + 2) / 4; const on = i > 20 && v > .35; return `<i style="background:${on ? `rgba(52,211,153,${.25 + v * .7})` : 'rgba(255,255,255,.06)'}"></i>`; }).join('');
+const MINI = [['STUDY', '#5b8aff', 'Semester Command Center'], ['RESEARCH', '#2dd4bf', 'AI Agent Market Scan'], ['LAUNCH', '#f59e0b', 'Launch HQ: Lumen'], ['LIFE', '#38bdf8', 'My Week'], ['CAREER', '#a78bfa', 'Internship Hunt'], ['LEARN', '#34d399', 'Python in 12 Weeks']];
+$('minis').innerHTML = MINI.map(([k, c, n], i) => `<div class="mini" id="mini${i}" style="--c:${c}"><div class="mb"><i></i>${n}</div><div class="mg">${[0,1,2,3].map(j => `<span class="${(i + j) % 3 === 0 ? 'acc' : ''}"></span>`).join('')}<span class="x2 ${i % 2 ? 'acc' : ''}"></span><span class="x2"></span></div><div class="ml">${k}</div></div>`).join('');
+
+const dashes = ['d-study', ...MONTAGE.map(m => m.id)];
+
+// ── Render one frame ────────────────────────────────────────────────────────
+function render(t) {
+  // Scenes cross-fade.
+  for (const [k, [a, b]] of Object.entries(S)) {
+    const el = $(`s-${k}`);
+    const o = Math.min(ease(prog(t, a, a + .5)), 1 - ease(prog(t, b - .4, b)));
+    el.style.opacity = o; el.style.visibility = o <= 0.001 ? 'hidden' : 'visible';
+  }
+
+  // 1 · Hook
+  vis($('i1'), t, .3, 2.6, { y: 16 });
+  vis($('i2'), t, 2.7, null, { y: 30 });
+  vis($('i3'), t, 3.9, null, { y: 30 });
+
+  // 2 · Hero: launcher → typing → build steps → dashboard → approve
+  const launch = $('launch');
+  const lo = 1 - ease(prog(t, 13.1, 13.6));
+  launch.style.opacity = lo; launch.style.visibility = lo <= .001 ? 'hidden' : 'visible';
+  launch.style.transform = `scale(${1 - .04 * ease(prog(t, 13.1, 13.6))})`;
+  $('ptext').textContent = typed(HERO_PROMPT, t, 6.7, 30);
+  $('pcaret').style.opacity = t < 10.2 ? blink(t) : 0;
+  $('pgo').style.transform = t > 10.25 && t < 10.5 ? 'scale(.94)' : 'scale(1)';
+  const stepsEl = $('steps'); vis(stepsEl, t, 10.5, null, { y: 16 });
+  [...stepsEl.children].forEach((s, i) => { const a = 10.7 + i * .48; s.classList.toggle('on', t > a); s.classList.toggle('done', t > a + .4); });
+
+  // Top prompt bar: montage only.
+  const top = $('top');
+  const mNow = MONTAGE.find(m => t >= m.at && t < m.end);
+  vis(top, t, 21.9, null, { y: -20 });
+  top.style.setProperty('--acc', mNow?.acc || '#5b8aff');
+  $('ttext').textContent = mNow ? typed(mNow.p, t, mNow.at + .15, 62) : '';
+  $('tcaret').style.opacity = mNow && t < mNow.at + .15 + mNow.p.length / 62 + .2 ? blink(t) : 0;
+
+  // Dashboards: study, then each montage system.
+  for (const id of dashes) {
+    const el = $(id);
+    const m = MONTAGE.find(x => x.id === id);
+    const a = m ? m.at + 1.25 : 13.4, b = m ? m.end - .25 : 21.8;
+    const on = vis(el, t, a, b, { y: 0, d: .3, outD: .25 });
+    // Widgets arrive one after another.
+    [...el.children].filter(c => c.classList.contains('w')).forEach((w, i) => vis(w, t, a + .05 + i * (m ? .1 : .22), null, { y: 26, s: .03, d: .45 }));
+    if (!on) continue;
+  }
+  // Ring fills.
+  const rp = ease(prog(t, 15.2, 16.6)) * .64;
+  $('ringv').setAttribute('stroke-dasharray', `${(rp * 301.6).toFixed(1)} 302`); $('ringt').textContent = `${Math.round(rp * 100)}%`;
+  // Approve card, cursor click, toast.
+  vis($('approve'), t, 18.0, 19.85, { y: 40, outD: .25 });   // closes as it's approved
+  $('approveBtn').style.transform = t > 19.55 && t < 19.8 ? 'scale(.94)' : 'scale(1)';
+  vis($('toast1'), t, 20.1, 21.5, { y: -20 });
+
+  // Python: ask "I'm stuck", system adapts.
+  const ask = $('ask');
+  vis(ask, t, 45.8, 50.3, { y: 30 });
+  const stuck = 'I’m stuck on loops. The exercises aren’t clicking.';
+  $('asktext').textContent = t < 48.2 ? typed(stuck, t, 46.3, 34) : '';
+  $('askph').style.display = t > 46.3 && t < 48.2 ? 'none' : '';
+  const pyNew = $('py-new');
+  pyNew.style.display = t > 48.3 ? '' : 'none';
+  vis(pyNew, t, 48.3, null, { y: 30, s: .06 }); pyNew.classList.toggle('hl', t > 48.3 && t < 50);
+  $('projTag').textContent = t > 48.4 ? 'Next week' : 'This week';
+  vis($('toast2'), t, 48.5, 50.2, { y: -20 });
+
+  // Recent list in the sidebar fills as systems are built.
+  RECENT.forEach((r, i) => vis($(`rec${i}`), t, r.at, null, { y: 0, x: -20 }));
+
+  // Cursor path.
+  const cur = $('cursor');
+  // Waypoints are elements: the cursor goes to their centre (rects include the app's zoom).
+  const at = (id, dx = 0, dy = 0) => { const r = $(id).getBoundingClientRect(); return [r.left + r.width / 2 + dx, r.top + r.height / 2 + dy]; };
+  const path = [
+    [9.4, ...at('pgo', 160, 120)], [10.2, ...at('pgo')], [10.45, ...at('pgo')],
+    [17.6, ...at('approveBtn', -140, 90)], [19.4, ...at('approveBtn')], [19.8, ...at('approveBtn')],
+    [21.5, ...at('approveBtn', 60, 40)], [45.4, ...at('ask', 200, 60)], [46.2, ...at('ask', -300, 0)], [48.1, ...at('ask', 700, 0)], [48.3, ...at('ask', 700, 0)],
+  ];
+  let cx = path[0][1], cy = path[0][2];
+  for (let i = 0; i < path.length - 1; i++) {
+    const [a, x1, y1] = path[i], [b, x2, y2] = path[i + 1];
+    if (t >= a && t <= b) { const k = inOut(prog(t, a, b)); cx = x1 + (x2 - x1) * k; cy = y1 + (y2 - y1) * k; }
+    else if (t > b) { cx = x2; cy = y2; }
+  }
+  const cursorOn = (t > 9.2 && t < 21.4) || (t > 45.2 && t < 49.2);
+  cur.style.opacity = cursorOn ? 1 : 0;
+  cur.style.transform = `translate(${cx}px, ${cy}px) scale(${[10.25, 19.6, 48.15].some(c => t > c && t < c + .18) ? .85 : 1})`;
+
+  // Montage label.
+  const label = $('label');
+  label.style.setProperty('--acc', mNow?.acc || '#5b8aff');
+  $('lk').textContent = mNow?.k || ''; $('lt').textContent = mNow ? `“${mNow.t}”` : '';
+  const labelOut = mNow?.id === 'd-python' ? 45.5 : (mNow ? mNow.end - .35 : 0);
+  label.style.opacity = mNow ? ease(prog(t, mNow.at + .9, mNow.at + 1.3)) * (1 - ease(prog(t, labelOut, labelOut + .35))) : 0;
+
+  // 4 · Grid of systems.
+  MINI.forEach((_, i) => vis($(`mini${i}`), t, 51.3 + i * .16, null, { y: 40, s: .08 }));
+
+  // 5 · It does the work.
+  ['oc1', 'oc2', 'oc3'].forEach((id, i) => vis($(id), t, 57.6 + i * .35, null, { y: 40 }));
+
+  // 6 · Offer.
+  ['pl1', 'pl2', 'pl3'].forEach((id, i) => vis($(id), t, 64.0 + i * .25, null, { y: 40 }));
+  vis($('cta'), t, 65.3, null, { y: 30 });
+
+  // 7 · Close.
+  vis($('o1'), t, 69.3, null, { y: 20 });
+  vis($('o2'), t, 70.6, null, { y: 20 });
+  vis($('o3'), t, 72.2, null, { y: 30, s: .08, d: .8 });
+}
+window.render = render;
+window.END = END;
+
+// Live playback when opened in a browser (render.mjs drives time itself).
+if (!new URLSearchParams(location.search).has('capture')) {
+  const t0 = performance.now();
+  const loop = () => { const t = ((performance.now() - t0) / 1000) % (END + 1); render(t); requestAnimationFrame(loop); };
+  document.fonts.ready.then(() => requestAnimationFrame(loop));
+} else render(0);
+</script>
+</body>
+</html>

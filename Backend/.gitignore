@@ -2,3 +2,7 @@
 node_modules/
 uploads/
 dev-db.json
+# Local dev stores for Noctus 2 (credits, learning, profiles): never committed
+credits-dev.json
+learning-dev.json
+people-dev.json

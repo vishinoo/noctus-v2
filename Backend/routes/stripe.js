@@ -1,5 +1,6 @@
 import Stripe from 'stripe';
 import { upsertUser, setSubscription } from '../data/store.js';
+import { handleStripeEvent } from '../billing/payments.js';
 
 export async function stripeWebhook(req, res) {
   if (!process.env.STRIPE_SECRET_KEY) return res.json({ received: true });
@@ -12,6 +13,14 @@ export async function stripeWebhook(req, res) {
     event = stripe.webhooks.constructEvent(req.body, sig, process.env.STRIPE_WEBHOOK_SECRET);
   } catch (err) {
     return res.status(400).json({ error: `Webhook error: ${err.message}` });
+  }
+
+  // Noctus 2 plans and credit top-ups are handled by billing/payments.js.
+  try {
+    if (await handleStripeEvent(event, stripe)) return res.json({ received: true });
+  } catch (err) {
+    console.error('[stripe] credits event failed:', err.message);
+    return res.status(500).json({ error: 'Credits event failed' });
   }
 
   const data = event.data.object;
