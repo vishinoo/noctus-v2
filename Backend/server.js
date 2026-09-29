@@ -25,6 +25,15 @@ import { workerRoutes } from './routes/workers.js';
 import { quickCreateRoutes } from './routes/quickCreate.js';
 import { promoRoutes } from './routes/promo.js';
 import { waitlistRoutes } from './routes/waitlist.js';
+import { appRoutes } from './routes/apps.js';
+import { startAppScheduler } from './engine/appScheduler.js';
+import { learningTap, startLearning } from './learning/index.js';
+import { learningRoutes } from './routes/learning.js';
+import { peopleRoutes } from './routes/people.js';
+import { creditRoutes } from './routes/credits.js';
+import { creditGate } from './billing/gate.js';
+import { undoTap, undoRoutes } from './routes/undo.js';
+import { autofillTap, autofillRoutes, captureRoutes } from './routes/autofill.js';
 import { triggerRoutes, startCronTriggers } from './engine/triggers.js';
 import { oauthApiRoutes, oauthCallbackRoutes } from './routes/oauth.js';
 import Stripe from 'stripe';
@@ -109,6 +118,22 @@ app.use('/api/agents/quick-create', quickCreateRoutes);
 app.use('/api/promo', promoRoutes);
 // Landing-page waitlist — public, unauthenticated (rate-limited by apiLimiter above)
 app.use('/api/waitlist', waitlistRoutes);
+// Noctus 2 — apps (the core product)
+// The learning tap records what each /api/apps request changed (Backend/learning/README.md).
+app.use('/api/apps', learningTap);
+// Credits: every /api/apps request is metered; AI actions need credits, and plan limits apply (Backend/billing).
+app.use('/api/apps', creditGate);
+// Undo for changes Indy and the ask box make to an app (routes/undo.js).
+app.use('/api/apps', undoTap);
+app.use('/api/apps', undoRoutes);
+// Auto-fill: rows are completed from what can be looked up or worked out (Backend/autofill).
+app.use('/api/apps', autofillTap);
+app.use('/api/apps', autofillRoutes);
+app.use('/api/capture', captureRoutes);
+app.use('/api/apps', appRoutes);
+app.use('/api/learning', learningRoutes);
+app.use('/api/people', peopleRoutes);
+app.use('/api/credits', creditRoutes);
 
 // OAuth routes — browser-facing callbacks (no /api prefix, no auth header)
 app.use('/oauth', oauthCallbackRoutes);
@@ -207,6 +232,8 @@ server.listen(PORT, () => {
   console.log(`  Twilio: ${process.env.TWILIO_AUTH_TOKEN ? 'configured (PSTN calls)' : 'not configured — using WebRTC for calls'}`);
 
   startCronTriggers();
+  startAppScheduler();
+  startLearning();
   startWeeklyBillingCron();
 });
 

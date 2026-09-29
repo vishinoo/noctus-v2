@@ -545,7 +545,7 @@ function applyAutoLayout(nodes, edges) {
 }
 
 // ── Main component ─────────────────────────────────────────────────────────────
-const NodeEditor = forwardRef(function NodeEditor({ workflow, onWorkflowChange, instanceId, knowledgeFiles = [], bindings = {}, agentTitle = '', onSelectionChange, onSaveWithoutInstance, onSaved }, ref) {
+const NodeEditor = forwardRef(function NodeEditor({ workflow, onWorkflowChange, instanceId, knowledgeFiles = [], bindings = {}, agentTitle = '', onSelectionChange, onSaveWithoutInstance, onSaved, saveLabel, fitOnOpen = false }, ref) {
   const navigate = useNavigate();
   const isLight = useStore(s => s.theme === 'light');
   // Module-level so the node/edge helpers below can read it without threading
@@ -921,7 +921,22 @@ const NodeEditor = forwardRef(function NodeEditor({ workflow, onWorkflowChange, 
     }
   }
 
-  function fitView() {
+  // fitOnOpen: show the whole graph when it opens (zooming out only, never in).
+  const fittedRef = useRef(false);
+  // Safari draws the node cards (HTML inside the SVG) without the zoom, so it opens unzoomed there.
+  useEffect(() => {
+    if (!fitOnOpen || fittedRef.current || !nodes.length) return;
+    fittedRef.current = true;
+    if (/^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent)) return;
+    setTimeout(() => {
+      const svg = svgRef.current;
+      const maxX = Math.max(...nodes.map(n => (n.x || 0))) + NODE_W + PAD * 3, maxY = Math.max(...nodes.map(n => (n.y || 0))) + NODE_H + PAD * 3;
+      if (svg && maxX <= svg.clientWidth && maxY <= svg.clientHeight) return;   // it all fits: leave it at 100%
+      fitView(1);
+    }, 60);
+  });
+
+  function fitView(maxScale = 1.5) {
     if (!nodes.length) return;
     const svg = svgRef.current;
     if (!svg) return;
@@ -932,7 +947,7 @@ const NodeEditor = forwardRef(function NodeEditor({ workflow, onWorkflowChange, 
     const minY = Math.min(...ys) - PAD;
     const maxX = Math.max(...xs) + NODE_W + PAD * 3;
     const maxY = Math.max(...ys) + NODE_H + PAD * 3;
-    const scale = Math.min(cw / (maxX - minX), ch / (maxY - minY), 1.5) * 0.88;
+    const scale = Math.min(cw / (maxX - minX), ch / (maxY - minY), typeof maxScale === 'number' ? maxScale : 1.5) * 0.88;
     setViewTx({ s: scale, x: (cw - (maxX - minX) * scale) / 2 - minX * scale, y: (ch - (maxY - minY) * scale) / 2 - minY * scale });
   }
 
@@ -1235,7 +1250,7 @@ const NodeEditor = forwardRef(function NodeEditor({ workflow, onWorkflowChange, 
               onMouseOut={e => { e.currentTarget.style.color=GT.sub; e.currentTarget.style.borderColor=GT.glassLine; }}>Fit</button>
             <button onClick={handleSave} disabled={saving}
               style={{ fontSize: 11, padding: '5px 18px', borderRadius: 7, background: saving ? 'var(--n-tint-8)' : 'var(--n-cta-bg)', color: saving ? GT.sub : 'var(--n-cta-fg)', border: 'none', fontWeight: 700, cursor: saving ? 'default' : 'pointer', fontFamily: 'inherit', opacity: saving ? 0.5 : 1 }}>
-              {saving ? 'Saving…' : !instanceId && onSaveWithoutInstance ? 'Save & Continue →' : 'Save'}
+              {saving ? 'Saving…' : saveLabel || (!instanceId && onSaveWithoutInstance ? 'Save & Continue →' : 'Save')}
             </button>
           </div>
         </div>
@@ -1511,6 +1526,11 @@ const NodeEditor = forwardRef(function NodeEditor({ workflow, onWorkflowChange, 
                     <optgroup label="Manual">
                       <option value="manual">Run button only — no automatic trigger</option>
                     </optgroup>
+                    <optgroup label="This app">
+                      <option value="app_data">When the app’s data changes</option>
+                      <option value="app_upload">When a file is uploaded</option>
+                      <option value="app_schedule">On a custom schedule</option>
+                    </optgroup>
                     <optgroup label="Calls & Messages (Twilio)">
                       <option value="missed_call">Inbound / missed call</option>
                       <option value="inbound_voice">Live voice call</option>
@@ -1594,6 +1614,26 @@ const NodeEditor = forwardRef(function NodeEditor({ workflow, onWorkflowChange, 
                     </F>
                     <VarBox vars={['from', 'fromName', 'subject', 'body', 'receivedAt', 'attachmentCount']} />
                   </>
+                )}
+
+                {/* ── App triggers (Noctus 2 apps): set from the agent's brief ── */}
+                {tt === 'app_data' && (
+                  <div style={{ fontSize: 10, color: 'var(--n-ink-6)', lineHeight: 1.7, padding: '8px 10px', background: 'var(--n-raised)', borderRadius: 7, border: '1px solid #1e1e1e', marginTop: 6 }}>
+                    Runs the moment a row meets this condition: <b style={{ color: 'var(--n-ink-2)' }}>{selectedNode.label}</b>. Each row fires once until it stops matching. Change the condition in the agent&rsquo;s brief or its Advanced settings.
+                  </div>
+                )}
+                {tt === 'app_upload' && (
+                  <div style={{ fontSize: 10, color: 'var(--n-ink-6)', lineHeight: 1.7, padding: '8px 10px', background: 'var(--n-raised)', borderRadius: 7, border: '1px solid #1e1e1e', marginTop: 6 }}>
+                    Runs on every new file{selectedNode.config?.uploads?.length ? ` in ${selectedNode.config.uploads.join(', ')}` : ''}, with the file&rsquo;s text.
+                  </div>
+                )}
+                {tt === 'app_schedule' && (
+                  <F label="Schedule (cron)" hint="Five fields: minute hour day-of-month month day-of-week. e.g. 0 9 1-7 * 1 = first Monday at 9am.">
+                    <input value={selectedNode.config?.cron || ''} onChange={e => updateConfig('cron', e.target.value)} placeholder="0 9 * * 1" style={S.inp} />
+                  </F>
+                )}
+                {/^cron_/.test(tt) && selectedNode.config?.cron && (
+                  <div style={{ fontSize: 9, color: 'var(--n-ink-6)', lineHeight: 1.6, marginBottom: 6 }}>Runs in the app&rsquo;s timezone{selectedNode.config?.timezone ? ` (${selectedNode.config.timezone})` : ''}. Saving updates the agent&rsquo;s schedule.</div>
                 )}
 
                 {/* ── Hourly cron ── */}

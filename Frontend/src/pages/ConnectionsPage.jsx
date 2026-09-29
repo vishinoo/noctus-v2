@@ -617,7 +617,11 @@ function SectionLabel({ children }) {
 }
 
 // ── Page ──────────────────────────────────────────────────────────────────────
-export default function ConnectionsPage() {
+/**
+ * The integrations list. On its own it's a full page; `embedded` renders just
+ * the cards (and the back link when an agent sent you here), for Settings.
+ */
+export default function ConnectionsPage({ embedded = false }) {
   const [connected, setConnected]         = useState(new Set());
   const [loading, setLoading]             = useState(true);
   const [openKey, setOpenKey]             = useState(null);
@@ -633,6 +637,12 @@ export default function ConnectionsPage() {
     const params = new URLSearchParams(location.search);
     const success = params.get('success');
     const error   = params.get('error');
+    // Drop the one-time status from the address, staying wherever this is shown (Settings or /connections).
+    const clearStatus = () => {
+      params.delete('success'); params.delete('error');
+      const q = params.toString();
+      window.history.replaceState({}, '', `${location.pathname}${q ? `?${q}` : ''}`);
+    };
     if (success) {
       const labels = {
         google: 'Google Workspace', slack: 'Slack', hubspot: 'HubSpot',
@@ -640,7 +650,7 @@ export default function ConnectionsPage() {
         shopify: 'Shopify', instagram: 'Instagram', gusto: 'Gusto',
       };
       toast.success(`${labels[success] || success} connected!`);
-      window.history.replaceState({}, '', '/connections');
+      clearStatus();
     }
     if (error) {
       const msgs = {
@@ -654,7 +664,7 @@ export default function ConnectionsPage() {
         shopify_failed: 'Shopify connection failed.',
       };
       toast.error(msgs[error] || `Connection error: ${error}`);
-      window.history.replaceState({}, '', '/connections');
+      clearStatus();
     }
   }, [location.search]);
 
@@ -722,6 +732,71 @@ export default function ConnectionsPage() {
     setOpenKey, setConnected, setRequiredKeys,
     onDisconnect: handleDisconnect, returnTo,
   };
+
+  if (embedded) {
+    return (
+      <div className="conn-embed">
+        {returnTo && (
+          <button onClick={() => navigate(returnTo)} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--n-on-surface-45)', background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit', padding: 0, marginBottom: 8 }}
+            onMouseOver={e => e.currentTarget.style.color = '#fff'} onMouseOut={e => e.currentTarget.style.color = 'rgba(255,255,255,0.4)'}>
+            <svg width="11" height="11" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M13 16l-6-6 6-6"/></svg>
+            Back to {returnLabel || 'agent'}
+          </button>
+        )}
+        {loading ? (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: 160 }}>
+            <div style={{ width: 20, height: 20, border: '2px solid var(--n-lift-7)', borderTopColor: 'rgba(255,255,255,0.5)', borderRadius: '50%', animation: 'spin 0.7s linear infinite' }} />
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+
+            {/* Setup mode banner */}
+            {isSetupMode && requiredList.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, padding: '14px 16px', borderRadius: 12, background: 'rgba(91,138,255,0.05)', border: '1px solid rgba(91,138,255,0.15)' }}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5B8AFF" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ marginTop: 1, flexShrink: 0 }}>
+                  <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                  <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                </svg>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: '#5B8AFF', marginBottom: 3 }}>Finish connecting your tools</div>
+                  <div style={{ fontSize: 11, color: 'rgba(91,138,255,0.6)', lineHeight: 1.5 }}>
+                    Your agents need: <strong style={{ color: '#8aadff' }}>{requiredList.map(i => i.label).join(', ')}</strong>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* One grid for everything. The old layout split these across three
+                headed sections, which meant a page of mostly-empty rows and a
+                lot of vertical scrolling. Priority is carried by sort order and
+                by the card's own outline instead: needed first, then connected,
+                then the rest. */}
+            {allIntegrations.length > 0 ? (
+              <div style={GRID}>
+                {/* Platform features share the grid rather than sitting under
+                    their own heading — from the user's side they're just more
+                    things that are already working, and a separate section for
+                    two cards cost a heading and a row of dead space. */}
+                {PLATFORM_FEATURES.map(f => <PlatformCard key={f.key} feature={f} />)}
+                {allIntegrations.map(int => (
+                  <IntCard key={int.key} int={int} isRequired={isIntRequired(int) && !isIntConnected(int)} {...cardProps} />
+                ))}
+              </div>
+            ) : (
+              <div style={{ padding: '16px 18px', borderRadius: 12, background: 'var(--n-lift-4)', border: '1px solid var(--n-lift-7)' }}>
+                <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Start connecting your tools</div>
+                <div style={{ fontSize: 11, color: 'var(--n-on-surface-30)', lineHeight: 1.5 }}>
+                  Gmail, Slack, HubSpot, and more — connect once and your agents handle the rest.
+                </div>
+              </div>
+            )}
+
+          </div>
+        )}
+        <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
+      </div>
+    );
+  }
 
   return (
     <div className="page-in" style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', position: 'relative', background: BG_GRADIENT }}>

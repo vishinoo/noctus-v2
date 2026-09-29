@@ -9,16 +9,16 @@ Charge for Noctus 2 by what it actually costs to run. Users get as much control 
 ## Decisions (agreed)
 
 - **Metering:** credits are charged from the **real tokens** each AI call uses. Before each action the UI shows an **estimate** ("about 1 credit", "about 13 credits on Sonnet").
-- **Tiers:** Free / Plus $5 / Pro $15 per month, plus credit top-ups on every tier.
+- **Tiers:** Free / Plus $6 / Pro $15 per month, plus credit top-ups on every tier (repriced 2026-09-28, see below).
 
 ## Unit
 
 **1 credit = $0.002 of provider cost.** A typical agent run or app build on the default model costs about 1 credit.
 
-Credits sell at about 1.25× cost:
-- Plus: 2,000 credits for $5 ($0.0025 each)
-- Pro: 6,000 credits for $15
-- Top-up: 1,000 credits for $3
+Credits sell at about 1.5× cost (1.25× until the 2026-09-28 repricing):
+- Plus: 2,000 credits for $6 ($0.003 each)
+- Pro: 5,000 credits for $15
+- Top-up: 1,600 credits for $5
 
 The conversion rate (`CREDIT_USD`) and the per-model price table live in one config file, so repricing is a one-line change.
 
@@ -39,16 +39,29 @@ Default model Groq `gpt-oss-120b` ($0.15 in / $0.60 out per million tokens). Fal
 
 **Fixed costs:** about $75 a month (Supabase Pro $25, Railway about $40, email and domain about $10), plus Stripe fees of 2.9% + 30¢ per payment.
 
-**Break-even:** about 30 paying users (roughly 600 signups at 5% conversion), assuming:
+**Break-even (after the 2026-09-28 repricing):** about 22 paying users (roughly 440 active users at 5% conversion), assuming:
 - paid users use half their credits,
 - free users average 30 credits,
 - the paid mix is 80% Plus / 20% Pro.
 
+## Repricing (2026-09-28)
+
+At 1.25× cost, Plus kept only $0.55 (11%) when a user spent every credit, because Stripe's fixed 30¢ takes 9% of a $5 payment. And with heavy use, free users' credits outran what paid users brought in. The repricing:
+
+- Free 100 → 75 credits.
+- Plus $5 → $6 (still 2,000 credits).
+- Pro 6,000 → 5,000 credits (still $15).
+- Top-up $3 / 1,000 → $5 / 1,600.
+
+That sells credits at 1.5× cost. Every plan now keeps a margin even at 100% use (Plus $1.53, Pro $4.27), and typical break-even falls from about 35 to about 22 paying users. Stripe lookup keys now include the amount (`noctus_plus_monthly_600`…), so the new prices are created automatically.
+
+The biggest lever on how much users get for their money is where agent runs go. A deep run is about 2 credits on Groq, 7 on Gemini 2.5 Flash, and 11.6 on Gemini flash-latest. A paid Groq plan with a higher `GROQ_TPM` gives roughly 6× more work for the same credits, at the same margin.
+
 ## Tiers
 
-| | Free | Plus $5 | Pro $15 |
+| | Free | Plus $6 | Pro $15 |
 |---|---|---|---|
-| Credits a month | 100 | 2,000 | 6,000 |
+| Credits a month | 75 | 2,000 | 5,000 |
 | Models | Auto (Groq, Gemini fallback) | + Claude Haiku 4.5, Sonnet 5 | + Claude Opus 5.5, Fable 5.1 |
 | Apps | 5 | 25 | Unlimited |
 | Active automations (schedules, data triggers, upload triggers) | 3 | 25 | Unlimited |
