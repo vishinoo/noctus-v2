@@ -507,6 +507,11 @@ export async function buildAppFromDescription(uid, prompt, { timezone } = {}) {
     const w = !inst.dashboard.some(x => x.type === type) && defaultDashboard(inst).find(x => x.type === type);
     if (w) inst.dashboard.push({ ...w, id: `w${inst.dashboard.length + 1}` });
   }
+  // An app that works on its own shows what it's doing: live runs, what waits on the user, what runs next.
+  if (!inst.dashboard.some(w => w.type === 'now') && (inst.goal || inst.agents.some(a => automationsOf(a).length))) {
+    const at = inst.dashboard.findIndex(w => w.type === 'latest');
+    inst.dashboard.splice(at < 0 ? inst.dashboard.length : at + 1, 0, { id: 'now', type: 'now', title: 'What Noctus is doing', cols: 2 });
+  }
   if (inst.goal) applyGoal(inst, inst.goal);   // a goal always shows on the dashboard
   inst.readme = readmeFor(inst, text);
   return { instance: inst, foundation: 'custom', usedModel: true };

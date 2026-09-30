@@ -37,7 +37,7 @@ import { AUTOFILL_GUIDE } from '../../autofill/index.js';
 import { losersAt, sizeFor, isBeingGenerated } from '../../learning/brief.js';
 import { kindOf } from '../../learning/kinds.js';
 
-export const WIDGET_TYPES = ['banner', 'goal', 'kpis', 'table', 'list', 'board', 'chart', 'donut', 'heatmap', 'ring', 'form', 'progress', 'actions', 'latest', 'outputs', 'files', 'text', 'native'];
+export const WIDGET_TYPES = ['banner', 'goal', 'kpis', 'table', 'list', 'board', 'chart', 'donut', 'heatmap', 'ring', 'form', 'progress', 'actions', 'latest', 'outputs', 'files', 'text', 'native', 'now'];
 export const FIELD_FORMATS = ['text', 'number', 'money', 'percent', 'date', 'time', 'status', 'url'];
 const AGGS = ['count', 'sum', 'avg', 'min', 'max', 'latest'];
 const ICONS = ['play', 'bulb', 'quiz', 'file', 'clip', 'cal', 'list', 'checksq', 'news', 'mail', 'search', 'chart', 'pen', 'filter', 'spark', 'refresh'];
@@ -473,6 +473,7 @@ export const WIDGET_GUIDE = `Widgets (all go in "widgets", laid out left to righ
 - {"type":"actions","title":"...","buttons":[{"label":"...","command":"/cmd args","icon":"${ICONS.join('|')}"}]}  (end a command with a space to let the user type its argument)
 - {"type":"latest","title":"...","agent":"<agent key, optional>"}   the newest result, shown in full
 - {"type":"outputs","title":"...","agent":"<optional>"}   recent results as a list
+- {"type":"now","title":"What Noctus is doing"}   live: what the agents are working on right now, what's waiting for the user (emails to send, steps to approve), and what runs next by itself. Give it to any app that runs on its own (schedules, follow-ups, a goal)
 - {"type":"files","title":"...","category":"<upload category key, optional>"}
 - {"type":"text","title":"...","markdown":"<short guidance>"}
 - {"type":"native"}   the app's built-in screen (only when it has one)

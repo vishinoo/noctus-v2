@@ -302,6 +302,48 @@ function LatestW({ w, inst, outputs, onOpen }) {
   );
 }
 
+/**
+ * What Noctus is doing: runs in progress (a batch shows how far along), what's
+ * waiting on the user in recent results (emails to send, steps to approve,
+ * pages to publish), and what runs next by itself (schedules, watches).
+ */
+function NowW({ w, inst, outputs, onOpen }) {
+  const running = outputs.filter(o => o.status === 'running');
+  const count = (body, kind) => (String(body || '').match(new RegExp('```\\s*noctus-' + kind, 'g')) || []).length;
+  const waiting = outputs.filter(o => o.status === 'done').slice(0, 20).map(o => {
+    const acted = o.acted || {};
+    const left = (kind, n) => Array.from({ length: n }, (_, i) => i).filter(i => !acted[`${kind}:${i}`]).length;
+    const steps = (() => { const m = String(o.body || '').match(/```\s*noctus-steps\s*\n([\s\S]*?)```/); try { return m ? (JSON.parse(m[1]).steps || []).length : 0; } catch { return 0; } })();
+    const bits = [
+      left('email', count(o.body, 'email')) && `${left('email', count(o.body, 'email'))} email${left('email', count(o.body, 'email')) === 1 ? '' : 's'} to send`,
+      left('step', steps) && `${left('step', steps)} step${left('step', steps) === 1 ? '' : 's'} to approve`,
+      left('page', count(o.body, 'page')) && 'a page to publish',
+    ].filter(Boolean);
+    return bits.length ? { o, text: bits.join(' · ') } : null;
+  }).filter(Boolean).slice(0, 4);
+  const next = (inst.agents || []).filter(a => a.enabled !== false).flatMap(a => (a.automations || []).filter(x => x.on !== false).map(x => ({
+    a, when: x.type === 'schedule' ? x.label : x.type === 'data' ? `When ${x.text || 'the data changes'}` : 'When a file arrives', task: x.task,
+  }))).slice(0, 5);
+  const row = (key, icon, t, m, click) => (
+    <div className={`li${click ? ' clk' : ''}`} key={key} onClick={click}>
+      {icon === 'spin' ? <span className="spin" /> : <span className="oic"><Icon name={icon} /></span>}
+      <div className="grow"><div className="t">{t}</div>{m && <div className="m">{m}</div>}</div>
+    </div>);
+  return (
+    <Panel title={w.title || 'What Noctus is doing'}>
+      <div className="pb now">
+        {running.length > 0 && <div className="nowh">Working on it now</div>}
+        {running.map(o => row(o.outputId, 'spin', o.progress ? `${o.agentName}: ${o.progress.done} of ${o.progress.total} ${o.progress.label}` : `${o.agentName} is working`, o.command ? `${o.command} ${o.args || ''}` : null, () => onOpen(o.outputId)))}
+        {waiting.length > 0 && <div className="nowh">Waiting on you</div>}
+        {waiting.map(({ o, text }) => row(`w-${o.outputId}`, 'check', text, o.title, () => onOpen(o.outputId)))}
+        {next.length > 0 && <div className="nowh">Runs by itself</div>}
+        {next.map(({ a, when, task }, i) => row(`n-${a.key}-${i}`, 'clock', `${when} · ${a.name}`, task ? String(task).slice(0, 110) : a.role))}
+        {!running.length && !waiting.length && !next.length && <Empty>Nothing running. Run a command, or give an agent a schedule, and it shows here.</Empty>}
+      </div>
+    </Panel>
+  );
+}
+
 function OutputsW({ w, outputs, onOpen }) {
   const list = outputs.filter(o => o.agentKey && (!w.agent || o.agentKey === w.agent)).slice(0, 6);
   return (
@@ -668,6 +710,7 @@ function Widget(props) {
     case 'form': return <FormW {...props} />;
     case 'latest': return <LatestW {...props} />;
     case 'outputs': return <OutputsW {...props} />;
+    case 'now': return <NowW {...props} />;
     case 'files': return <FilesW {...props} />;
     case 'text': return <Panel title={w.title || 'Notes'}><div className="pb md"><Markdown text={w.markdown} /></div></Panel>;
     default: return null;
