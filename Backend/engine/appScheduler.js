@@ -13,6 +13,7 @@
 import cron from 'node-cron';
 import { listAllAppInstances } from '../data/appStore.js';
 import { runAgent, automationsOf, eachRows } from './appRunner.js';
+import { checkReplies } from './replies.js';
 import { syncSheets } from './sheets.js';
 import { withMeter } from '../billing/meter.js';
 import { creditAllowance } from '../billing/gate.js';
@@ -114,5 +115,7 @@ export function startAppScheduler() {
     return;
   }
   cron.schedule('* * * * *', () => { tick().catch(err => console.error('[appScheduler] tick failed:', err)); });
+  // Replies to emails Noctus sent: the person's row moves to Replied and follow-ups stop (engine/replies.js).
+  cron.schedule('*/10 * * * *', () => { checkReplies().catch(err => console.error('[appScheduler] reply check failed:', err)); });
   console.log('[appScheduler] running app schedules every minute');
 }

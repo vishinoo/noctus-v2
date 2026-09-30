@@ -1037,7 +1037,7 @@ appRoutes.post('/:id/outputs/:oid/act', verifyToken, wrap(async (req, res) => {
     const r = req.body?.manual ? { to: [String(payload.to || '')], subject: String(payload.subject || ''), via: 'your mail app' } : await sendEmailAs(req.user.uid, payload);
     // Sending completes something in the app: apply the changes the email carries (from the saved result, not the page).
     const changed = await applyUpdates(out.instanceId, actionBlocks(out.body, 'email')[index]?.updates).catch(() => []);
-    record = { to: r.to.join(', '), subject: r.subject, via: r.via, ...(changed.length ? { updates: changed } : {}) };
+    record = { to: r.to.join(', '), subject: r.subject, via: r.via, ...(r.threadId ? { threadId: r.threadId } : {}), ...(changed.length ? { updates: changed } : {}) };
   } else if (kind === 'slack') {
     const r = await postToSlack(req.user.uid, payload);
     record = { channel: r.channel };
@@ -1084,7 +1084,7 @@ appRoutes.post('/:id/outputs/:oid/act-all', verifyToken, wrap(async (req, res) =
       const r = await sendEmailAs(req.user.uid, { to: e.to, cc: e.cc, subject: e.subject, body: e.body });
       const changed = await applyUpdates(out.instanceId, blocks[i]?.updates).catch(() => []);
       if (changed.length) changedAny = true;
-      acted[key] = { to: r.to.join(', '), subject: r.subject, via: r.via, ...(changed.length ? { updates: changed } : {}), at: new Date().toISOString() };
+      acted[key] = { to: r.to.join(', '), subject: r.subject, via: r.via, ...(r.threadId ? { threadId: r.threadId } : {}), ...(changed.length ? { updates: changed } : {}), at: new Date().toISOString() };
       sent++;
     } catch (err) {
       if (err.notConnected && !sent) throw err;

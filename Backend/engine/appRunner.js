@@ -21,7 +21,7 @@ import { google } from 'googleapis';
 import { runAgentWorkflow } from './executor.js';
 import { getAppInstance, putAppInstance, putAppOutput, listAppOutputs, bumpAppStat, listKnowledge } from '../data/appStore.js';
 import { getUser } from '../data/store.js';
-import { sendEmailAs, postToSlack } from './appActions.js';
+import { sendEmailAs, postToSlack, readCalendar } from './appActions.js';
 import { quotes, tickerField } from '../lib/market.js';
 import { autofillRows } from '../autofill/index.js';
 import { categoryFocus } from './categories.js';
@@ -549,6 +549,15 @@ export async function runAgent(inst, agentKey, { request, command = null, args =
     if (symbols.length) {
       const q = await quotes(symbols).catch(() => ({}));
       if (Object.keys(q).length) payload.liveQuotes = Object.values(q).map(x => `${x.symbol} ${x.name}: ${x.price} ${x.currency}, day ${x.dayPct}%, 5-day ${x.weekPct}%, 52w ${x.low52}-${x.high52}`).join('\n');
+    }
+    // What's already on their calendar (classes, work, meetings), when Google is connected:
+    // plans go around it instead of on top of it.
+    const tz = inst.timezone || 'UTC';
+    const cal = await readCalendar(inst.uid, { days: 14, timeZone: tz }).catch(() => null);
+    if (cal?.length) {
+      const when = (iso, allDay) => allDay ? new Date(`${String(iso).slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
+        : new Date(iso).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz });
+      payload.yourCalendar = `Already booked in the next 14 days (plan around these, never on top of them):\n${cal.slice(0, 60).map(e => `${when(e.start, e.allDay)}${e.allDay ? ' (all day)' : `–${new Date(e.end).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz })}`} ${e.title}`).join('\n')}`;
     }
     const reqText = `${payload.request} ${args || ''}`;
     payload.files = filesFor(inst, agent, reqText).slice(0, 30).map(f => `${f.name} (${f.uploadLabel}${f.ref ? ` · ${f.ref}` : ''})`).join('; ') || 'none uploaded';

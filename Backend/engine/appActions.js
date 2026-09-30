@@ -15,7 +15,7 @@ const EMAIL = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
 const notConnected = (msg) => Object.assign(new Error(msg), { status: 409, notConnected: true });
 
 /** A fresh Google access token from the stored refresh token (it lasts an hour). */
-async function googleToken(uid, cred) {
+async function googleToken(uid, cred, binding = 'email') {
   if (!cred?.refreshToken) return cred?.accessToken || null;
   try {
     const res = await axios.post('https://oauth2.googleapis.com/token', {
@@ -25,7 +25,7 @@ async function googleToken(uid, cred) {
       grant_type: 'refresh_token',
     });
     if (res.data.access_token) {
-      await storeCredential(uid, 'email', { ...cred, accessToken: res.data.access_token });
+      await storeCredential(uid, binding, { ...cred, accessToken: res.data.access_token });
       return res.data.access_token;
     }
   } catch { /* the stored token may still be inside its hour */ }
@@ -63,20 +63,66 @@ export async function sendEmailAs(uid, email) {
       '',
       m.body,
     ].join('\r\n')).toString('base64url');
+    let sent;
     try {
-      await axios.post('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', { raw }, { headers: { Authorization: `Bearer ${token}` } });
+      sent = await axios.post('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', { raw }, { headers: { Authorization: `Bearer ${token}` } });
     } catch (err) {
       const status = err.response?.status;
       if (status === 401 || status === 403) throw notConnected('Google needs permission to send email. Reconnect Google in Integrations.');
       throw Object.assign(new Error('Gmail didn’t accept the email. Try again in a moment.'), { status: 502 });
     }
-    return { to: m.to, subject: m.subject, via: 'gmail' };
+    // The thread is how a reply is noticed later (engine/replies.js).
+    return { to: m.to, subject: m.subject, via: 'gmail', messageId: sent.data?.id || null, threadId: sent.data?.threadId || null };
   }
   if (cred?.host && cred?.user && cred?.pass) {
     await runEmailNode({ label: 'Send email', config: { to: [...m.to, ...m.cc].join(', '), subject: m.subject, body: m.body } }, { triggerPayload: {} }, creds);
     return { to: m.to, subject: m.subject, via: 'smtp' };
   }
   throw notConnected('Connect Gmail in Integrations to send email from Noctus.');
+}
+
+/** The Google account's token for reading (Calendar or Gmail), or null when not connected. */
+async function googleReadToken(uid, prefer) {
+  const creds = await getAllCredentials(uid);
+  const pick = [[prefer, creds[prefer]], ['email', creds.email]].find(([, c]) => c?.accessToken && !c?.pass && !c?.serviceAccountKey);
+  return pick ? googleToken(uid, pick[1], pick[0]) : null;
+}
+
+/**
+ * What's already on the user's calendar in the coming days (classes, work,
+ * meetings), so plans go around it: [{ title, start, end, allDay }], or null
+ * when Google isn't connected.
+ */
+export async function readCalendar(uid, { days = 14, timeZone = 'UTC' } = {}) {
+  const token = await googleReadToken(uid, 'calendar').catch(() => null);
+  if (!token) return null;
+  const now = new Date();
+  try {
+    const r = await axios.get('https://www.googleapis.com/calendar/v3/calendars/primary/events', {
+      headers: { Authorization: `Bearer ${token}` },
+      params: { timeMin: now.toISOString(), timeMax: new Date(now.getTime() + days * 86400e3).toISOString(), singleEvents: true, orderBy: 'startTime', maxResults: 80, timeZone },
+      timeout: 8000,
+    });
+    return (r.data.items || []).filter(e => e.status !== 'cancelled' && e.transparency !== 'transparent')
+      .map(e => ({ title: String(e.summary || 'Busy').slice(0, 60), start: e.start?.dateTime || e.start?.date, end: e.end?.dateTime || e.end?.date, allDay: !e.start?.dateTime }));
+  } catch { return null; }
+}
+
+/**
+ * Replies in a thread the user started from Noctus, after it was sent:
+ * [{ from, snippet, at }] from anyone but the user. Null when it can't look.
+ */
+export async function threadReplies(uid, threadId, sinceMs = 0) {
+  const token = await googleReadToken(uid, 'email').catch(() => null);
+  if (!token || !threadId) return null;
+  try {
+    const r = await axios.get(`https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(threadId)}`, {
+      headers: { Authorization: `Bearer ${token}` }, params: { format: 'metadata', metadataHeaders: ['From', 'Date'] }, timeout: 8000,
+    });
+    return (r.data.messages || [])
+      .filter(m => !(m.labelIds || []).includes('SENT') && Number(m.internalDate) > sinceMs)
+      .map(m => ({ from: (m.payload?.headers || []).find(h => h.name === 'From')?.value || '', snippet: String(m.snippet || '').slice(0, 300), at: new Date(Number(m.internalDate)).toISOString() }));
+  } catch { return null; }
 }
 
 export async function postToSlack(uid, { channel, text }) {
