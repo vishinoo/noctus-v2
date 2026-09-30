@@ -912,6 +912,8 @@ Rules:
 - They log or add something that a data command records ("did 45 min of shooting today") → "command" with the arguments in that command's format (parts separated by " | ").
 - They want what's already in the app changed ("make it start at 3", "move chapter 7 first", "update my sessions with the new plan", "push everything back a day") → "edit" with the change in full. Don't send that to an agent to write a fresh result.
 - They ask for new work → the command or agent that does it best. Prefer an agent command when one fits exactly.
+- They ask the app to make, build, write, find, research, plan, analyse or prepare something ("build the registration page", "write the sponsor emails", "find 20 testers", "is this a real opportunity?") → an agent does it now: its command, or "agent" with the full request. Never a data command that only records it as a task; data commands are for logging what they did or have. No agent fits exactly → the closest one (usually the planner or overseer), so every request gets worked on.
+- "What should I do today?", "what's next", "where are we" → the overseer or planning agent, with the request: today's exact actions in order from the app's data (who to contact, what to send, what's due, what slipped), each one line, re-planned if reality has moved.
 - Only use commands and agent keys that exist. JSON only.`;
 
 /**
@@ -949,7 +951,17 @@ export async function askApp(inst, text) {
     const r = await editData(inst, plan.edit);
     return { output: null, note: [...notes, r.summary].join(' '), instance: r.instance };
   }
-  if (plan.command && String(plan.command).startsWith('/') && parseCommand(inst, plan.command)?.cmd) {
+  const parsed = plan.command && String(plan.command).startsWith('/') ? parseCommand(inst, plan.command) : null;
+  // An agent's plain command ("/plan") carries only its own description: the agent
+  // gets the user's own words too, so "build the registration page" is what it builds.
+  if (parsed?.cmd?.agent && !parsed.cmd.effect && !parsed.cmd.each && agents.some(a => a.key === parsed.cmd.agent)) {
+    const output = await runAgent(inst, parsed.cmd.agent, {
+      request: `${msg}\n\n(Asked in plain words; the closest command is ${parsed.cmd.name}: ${parsed.cmd.description}. Do what they asked.)`.slice(0, 1500),
+      command: parsed.cmd.name, args: parsed.args, source: 'ask', outputType: parsed.cmd.output,
+    });
+    return { output, note: notes.join(' ') || null, instance: inst };
+  }
+  if (parsed?.cmd) {
     const res = await runCommand(inst, plan.command, 'ask');
     return { ...res, note: [...notes, res.note].filter(Boolean).join(' ') || null };
   }

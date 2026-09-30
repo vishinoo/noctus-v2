@@ -84,6 +84,7 @@ import { categoriesView, cleanCategories } from '../engine/categories.js';
 import { sheetCsvUrl, syncSheet, syncSheets } from '../engine/sheets.js';
 import { editDashboard, classifyUpload, detectRef, linkTargets } from '../engine/appEditor.js';
 import { compileBrief, describeAgent, reviseBrief, mergeFacts, linkLists, listByName, MAX_REFS, MAX_FACTS } from '../engine/agentBrief.js';
+import { pageBlocks, pageUrl } from './pages.js';
 import { editData } from '../engine/dataEditor.js';
 
 export const appRoutes = Router();
@@ -1049,6 +1050,11 @@ appRoutes.post('/:id/outputs/:oid/act', verifyToken, wrap(async (req, res) => {
     const inst = await getAppInstance(out.instanceId);
     const r = text.startsWith('/') ? await runCommand(inst, text, 'step') : await askApp(inst, text);
     record = { ran: text, outputId: r.output?.outputId || null, note: r.note || null };
+  } else if (kind === 'page') {
+    // Publish a page the agent made: a public link (routes/pages.js), unguessable.
+    if (!pageBlocks(out.body)[index]) throw badRequest('That page isn’t in this result.');
+    const token = globalThis.crypto.randomUUID().replace(/-/g, '');
+    record = { token, url: pageUrl(req, { instanceId: out.instanceId, outputId: out.outputId, index, token }) };
   } else throw badRequest('Unknown action.');
   const saved = await putAppOutput({ ...out, acted: { ...(out.acted || {}), [key]: { ...record, at: new Date().toISOString() } } });
   // When the send changed the app's data (or a step started a run), hand back the fresh view so the dashboard moves at once.

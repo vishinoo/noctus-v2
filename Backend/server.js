@@ -26,6 +26,7 @@ import { quickCreateRoutes } from './routes/quickCreate.js';
 import { promoRoutes } from './routes/promo.js';
 import { waitlistRoutes } from './routes/waitlist.js';
 import { appRoutes } from './routes/apps.js';
+import { pageRoutes } from './routes/pages.js';
 import { startAppScheduler } from './engine/appScheduler.js';
 import { learningTap, startLearning } from './learning/index.js';
 import { learningRoutes } from './routes/learning.js';
@@ -67,6 +68,9 @@ app.use(requestId);
 
 // ── Security headers (helmet must come first) ──────────────────────────────────
 app.use(helmetMiddleware);
+
+// ── Published pages (routes/pages.js) — before CORS: a sandboxed page's origin is "null"
+app.use('/p', pageRoutes);
 
 // ── CORS — lock down to known origins ─────────────────────────────────────────
 app.use(cors({

@@ -606,11 +606,50 @@ function Steps({ data, ctx }) {
   );
 }
 
-const BLOCKS = { interview: Practice, quiz: Quiz, flashcards: Flashcards, chart: ChartBlock, events: Events, checklist: Checklist, email: EmailBlock, slack: SlackBlock, upload: UploadAsk, steps: Steps };
+/**
+ * A web page the agent built (landing page, sign-up, prototype): previewed in
+ * a sandboxed frame (it can't reach the app), downloadable, and published at
+ * a public link where its sign-up forms add rows to the app's lists.
+ */
+function PageBlock({ data, ctx }) {
+  const html = String(data.html || '');
+  const [wide, setWide] = useState(true);
+  const { done, busy, act } = useAction(ctx, 'page');
+  const title = (html.match(/<title>([^<]{1,80})<\/title>/i) || [])[1] || 'Web page';
+  if (!html.trim()) return null;
+  if (ctx.compact) return <div className="blk-sum"><Icon name="globe" />{title}: a web page. Open it to preview and publish.</div>;
+  const blobUrl = () => URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+  const download = () => { const a = document.createElement('a'); a.href = blobUrl(); a.download = `${title.replace(/[^\w\- ]+/g, '').trim() || 'page'}.html`; a.click(); };
+  const hasForm = /data-noctus-list=/.test(html);
+  return (
+    <div className="blk page">
+      <div className="acth"><Icon name="globe" /><b>{title}</b>
+        <span className="grow" />
+        <div className="seg"><button className={wide ? 'on' : ''} onClick={() => setWide(true)}>Desktop</button><button className={wide ? '' : 'on'} onClick={() => setWide(false)}>Phone</button></div>
+      </div>
+      <div className={`pframe${wide ? '' : ' phone'}`}>
+        <iframe title={title} sandbox="allow-scripts" srcDoc={html} />
+      </div>
+      <div className="actf">
+        {done?.url
+          ? <><a className="btn acc" href={done.url} target="_blank" rel="noreferrer"><Icon name="globe" />Open live page</a>
+              <button className="btn g sm" onClick={() => navigator.clipboard?.writeText(done.url).then(() => toast.success('Link copied'))}><Icon name="copy" />Copy link</button></>
+          : ctx.instanceId && <button className="btn acc" disabled={busy} onClick={() => act({})}>{busy ? 'Publishing…' : <><Icon name="share" />Publish</>}</button>}
+        <button className="btn g sm" onClick={() => window.open(blobUrl(), '_blank', 'noopener')}>Full screen</button>
+        <button className="btn g sm" onClick={download}><Icon name="download" />Download</button>
+        {hasForm && <span className="dim">{done?.url ? 'Sign-ups on the live page land in your list.' : 'Its sign-up form fills your list once published.'}</span>}
+      </div>
+    </div>
+  );
+}
+
+const BLOCKS = { interview: Practice, quiz: Quiz, flashcards: Flashcards, chart: ChartBlock, events: Events, checklist: Checklist, email: EmailBlock, slack: SlackBlock, upload: UploadAsk, steps: Steps, page: PageBlock };
 
 /** A rich block, or null to fall back to showing the raw text. */
 export function renderBlock(kind, raw, ctx) {
   const C = BLOCKS[kind];
+  // A page block is the raw HTML document, not JSON.
+  if (kind === 'page') return C ? <C data={{ html: raw }} ctx={ctx} /> : null;
   const data = C && parse(raw);
   if (!data || typeof data !== 'object') return null;
   return <C data={data} ctx={ctx} />;

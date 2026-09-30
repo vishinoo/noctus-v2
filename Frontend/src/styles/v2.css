@@ -1375,3 +1375,12 @@
 .v2 .blk.steps .stepi .m { font-size: 12.5px; color: var(--v-sub); margin-top: 2px; }
 .v2 .blk.steps .stepi .r { font-size: 11px; color: var(--v-dim); margin-top: 4px; overflow-wrap: anywhere; }
 .v2 .blk.steps .stepi.done .t { color: var(--v-sub); }
+
+/* A web page an agent built (blocks.jsx PageBlock). */
+.v2 .blk.page .acth { display: flex; align-items: center; gap: 8px; }
+.v2 .blk.page .seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--v-faint); }
+.v2 .blk.page .seg button { padding: 3px 10px; border: 0; border-radius: 6px; font: inherit; font-size: 12px; color: var(--v-sub); background: none; cursor: pointer; }
+.v2 .blk.page .seg button.on { color: var(--n-text); background: var(--v-solid); }
+.v2 .blk.page .pframe { margin: 10px 0; height: 520px; border-radius: 10px; overflow: hidden; border: 1px solid var(--v-edge); background: #fff; }
+.v2 .blk.page .pframe.phone { width: 390px; max-width: 100%; margin-left: auto; margin-right: auto; }
+.v2 .blk.page iframe { width: 100%; height: 100%; border: 0; display: block; background: #fff; }

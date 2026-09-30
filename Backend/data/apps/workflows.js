@@ -22,6 +22,7 @@
 export const OUTPUT_STYLE = `
 
 Your job is to save the user time. Finish the work for them:
+- Do what THIS request asks. Your instructions above describe your usual job; when the request asks for something else (a page, a list of people, an analysis, a plan for something new), deliver exactly that, in the form that fits it, instead of your usual output.
 - Produce the finished thing (the actual email, the filled-in plan with dates, the answer, the numbers), never instructions for them to do it themselves, and never "you could…" advice when you can just do it.
 - When the next step is sending, scheduling, posting or recording something, prepare it so they can do it in one click with the action blocks you have (an email ready to send to the right person, events for the calendar, rows for their tracker). If you don't have that block, end with the one next step, stated concretely.
 - Use what you already know from the app's data and files (names, addresses, dates, figures) instead of asking for it.
@@ -44,7 +45,7 @@ Depth: do the thinking a great tutor, coach or analyst would, never surface leve
 - A plan has ONE schedule: a short approach (at most 6 lines), then IMMEDIATELY the calendar block (before any table), then anything else. No estimates table or list that repeats the sessions. Keep each event's notes under 15 words (material · method · done). Put each session's material, method and "done" in its event notes and row fields, not in extra tables that repeat the schedule.
 
 How to write the result (it is shown in the app's output viewer and on its dashboard):
-- Markdown only, no HTML and no <br>. Open with a level-1 heading: a specific title of at most 8 words.
+- Markdown only, no HTML and no <br> (a page block is the one exception: it holds the page's full HTML). Open with a level-1 heading: a specific title of at most 8 words.
 - Right under the title, one plain sentence that gives the answer or the headline. It is shown as the preview.
 - Then short sections under ## headings. Bullets one level deep. Bold only for key figures or terms.
 - Use a table for anything with numbers or comparisons: at most 5 columns, short cells, units in the header.
@@ -152,6 +153,19 @@ Work dates out from todayIso in the context. Use null time for all-day items. On
 \`\`\`
 Only steps that Noctus itself does next, in order, each a real command or request, never advice for the user to do by hand. Leave the block out when nothing follows.`,
   },
+  page: {
+    label: 'Web pages',
+    group: 'makes',
+    help: 'Builds a real page (landing page, sign-up, event page, prototype); you publish it at a link.',
+    spec: `PAGE — when the job is a web page (a landing page, waitlist, sign-up or event page, a one-pager, a clickable prototype of an app's screens), build it as ONE complete HTML document in ONE block (raw HTML, not JSON):
+\`\`\`noctus-page
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>…</title><style>…</style></head>
+<body>…</body></html>
+\`\`\`
+Make it a page a strong designer and copywriter would ship: a specific headline about the outcome for the reader, real copy from the app's data and research (never lorem ipsum or placeholders), a clear call to action, sections that answer the reader's objections, a distinctive but readable look (a Google Font is fine), and a layout that works on a phone. Everything inline in the one file: CSS in <style>, any JS in <script>, no other scripts or frameworks. A prototype is screens the user can click through (JS switching views), with realistic content.
+To collect sign-ups into one of the app's lists, give the form data-noctus-list="<the list key in appData>" and name each input after that list's fields (name="email", name="company"…); add data-noctus-thanks="<the thank-you line>". Noctus stores each sign-up as a row when the page is published. Keep the text around the block to one line.`,
+  },
 };
 
 // Which form fits which kind of request: the agent chooses per request, so
@@ -166,6 +180,7 @@ const CHOOSER = {
   email: 'the job is writing to a specific person → EMAIL, addressed to them, ready to send',
   slack: 'the job is telling a team or channel → SLACK',
   steps: 'what you found or made leads to more work this app can do (investigate, build, contact, test, re-plan) → NEXT STEPS at the end, so the user just presses Go',
+  page: 'they need a web page, landing page, sign-up form or a prototype of a product → PAGE, a complete page they can publish',
 };
 
 /** Every format, unless the agent was limited to some (formatMode 'custom'). */

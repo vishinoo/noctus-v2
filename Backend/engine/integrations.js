@@ -345,7 +345,10 @@ function buildAiPrompt(node, context) {
       const val = key.split('.').reduce((o, k) => (o && o[k] !== undefined ? o[k] : undefined), vars);
       return val !== undefined ? String(val) : `[${key}]`;
     });
-    return `${instruction}\n\nContext data:\n${JSON.stringify(trigger, null, 2)}`;
+    // The request goes last, on its own: buried in the context JSON after long
+    // standing instructions, models do their usual job instead of what was asked.
+    const ask = typeof trigger.request === 'string' && trigger.request.trim() ? `\n\nTHE REQUEST TO DO NOW (it comes first; your standing instructions say how to do it well):\n${trigger.request.trim()}` : '';
+    return `${instruction}\n\nContext data:\n${JSON.stringify(trigger, null, 2)}${ask}`;
   }
 
   // ── PromptType-driven mode (used when no custom script is set) ────────────────
