@@ -13,7 +13,7 @@ export const helmetMiddleware = helmet({
       defaultSrc:  ["'self'"],
       scriptSrc:   ["'self'", "'unsafe-inline'"],
       styleSrc:    ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
-      imgSrc:      ["'self'", 'data:', 'https:'],
+      imgSrc:      ["'self'", 'data:', 'blob:', 'https:'], // blob: previews a picked picture before upload
       connectSrc:  ["'self'", 'https://*.supabase.co', 'wss://*.supabase.co'],
       fontSrc:     ["'self'", 'https://fonts.gstatic.com'],
       objectSrc:   ["'none'"],

@@ -62,6 +62,26 @@ export async function profileOf(uid) {
   return { uid, handle: handleFromUser(u), name: u?.name || '', bio: u?.bio || '', avatar: u?.avatar || null, accent: null };
 }
 
+/**
+ * `uid`'s profile, saved on first sight so their page link (/u/<handle>)
+ * resolves before they've ever edited it. The handle comes from their account;
+ * if someone else has it, a number is added.
+ */
+export async function ensureProfile(uid, name = '') {
+  const saved = await storedProfile(uid);
+  if (saved) return saved;
+  const derived = await profileOf(uid);
+  let base = derived.handle.slice(0, 20);
+  if (base.length < 2) base = `user${base}`;
+  for (let i = 0; i < 20; i++) {
+    const handle = i ? `${base}${i + 1}` : base;
+    if (!(await handleFree(handle, uid))) continue;
+    try { return await saveProfileOf(uid, { handle, name: derived.name || name }); }
+    catch (e) { if (e.status !== 409) throw e; } // taken in the meantime: try the next
+  }
+  return derived;
+}
+
 /** Whose is this handle? A saved profile, a publisher, or a built-in creator. */
 export async function resolveHandle(handle) {
   const h = String(handle || '').toLowerCase();

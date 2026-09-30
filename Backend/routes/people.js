@@ -13,7 +13,7 @@ import { Router } from 'express';
 import { verifyToken } from '../middleware/auth.js';
 import { listPublishedApps, getAppStats } from '../data/appStore.js';
 import { BUILTIN_APPS } from '../data/apps/catalog.js';
-import { profileOf, resolveHandle, handleFree, saveProfileOf, following, setFollow, HANDLE, BIO_MAX } from '../data/people.js';
+import { profileOf, ensureProfile, resolveHandle, handleFree, saveProfileOf, following, setFollow, HANDLE, BIO_MAX } from '../data/people.js';
 
 export const peopleRoutes = Router();
 
@@ -40,7 +40,7 @@ function card(app, stats) {
 }
 
 peopleRoutes.get('/me', verifyToken, wrap(async (req, res) => {
-  const p = await profileOf(req.user.uid);
+  const p = await ensureProfile(req.user.uid, req.user.name || '');
   // A profile saved before the account had a name still shows the sign-in name.
   res.json({ profile: { ...p, name: p.name || req.user.name || '' } });
 }));
