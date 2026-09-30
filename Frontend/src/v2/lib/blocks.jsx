@@ -16,7 +16,7 @@
  * malformed reply is never lost. `ctx.compact` is the dashboard's preview:
  * interactive blocks show a summary there and open in the viewer.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Icon } from './icons.jsx';
 import { appsApi } from './appsApi.js';
@@ -63,6 +63,22 @@ function Quiz({ data, ctx }) {
   const [i, setI] = useState(0);
   const [picked, setPicked] = useState(null);
   const [log, setLog] = useState([]);   // [{ i, picked, right }]
+  // The first finished attempt is saved to the app (a scores list, when it has one),
+  // so the next plan works from how it actually went.
+  const [saved, setSaved] = useState(!!ctx.acted?.[`score:${ctx.index || 0}`]);
+  const finished = qs.length > 0 && log.length === qs.length;
+  useEffect(() => {
+    if (!finished || saved || ctx.compact || !ctx.instanceId || !ctx.outputId) return;
+    setSaved(true);
+    const right = log.filter(x => x.right).length;
+    appsApi.act(ctx.instanceId, ctx.outputId, 'score', ctx.index || 0, { score: right, total: qs.length, title: str(data.title) || 'Quiz', missed: log.filter(x => !x.right).map(x => str(qs[x.i].q).slice(0, 120)) })
+      .then(({ acted, view }) => {
+        ctx.onActed?.(acted);
+        const note = acted?.[`score:${ctx.index || 0}`]?.note;
+        if (view) sendToApp({ type: 'view', view, keepMode: true });
+        if (note) toast.success(note);
+      }).catch(() => {});
+  }, [finished]);   // eslint-disable-line react-hooks/exhaustive-deps
   if (!qs.length) return null;
   if (ctx.compact) return <div className="blk-sum"><Icon name="quiz" />{qs.length}-question quiz. Open it to take it one question at a time.</div>;
 

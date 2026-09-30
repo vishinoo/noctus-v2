@@ -1055,6 +1055,33 @@ appRoutes.post('/:id/outputs/:oid/act', verifyToken, wrap(async (req, res) => {
     if (!pageBlocks(out.body)[index]) throw badRequest('That page isn’t in this result.');
     const token = globalThis.crypto.randomUUID().replace(/-/g, '');
     record = { token, url: pageUrl(req, { instanceId: out.instanceId, outputId: out.outputId, index, token }) };
+  } else if (kind === 'score') {
+    // A finished quiz: the score goes into the app's scores list (when it keeps one),
+    // so the next plan works from how it actually went.
+    const score = Math.max(0, Number(payload.score) || 0), total = Math.max(1, Number(payload.total) || 1);
+    const pct = Math.round((100 * score) / total);
+    const title = String(payload.title || 'Quiz').slice(0, 120);
+    const missed = (Array.isArray(payload.missed) ? payload.missed : []).map(String).slice(0, 10);
+    const inst = await getAppInstance(out.instanceId);
+    const [key2, col] = Object.entries(inst.collections || {}).find(([, c]) => c.fields.some(f => /score|percent|pct|result|grade|mark/i.test(f))) || [];
+    let note = null;
+    if (col) {
+      const sf = col.fields.find(f => /score|percent|pct|result|grade|mark/i.test(f));
+      const row = Object.fromEntries(col.fields.map(f => [f, '']));
+      row[sf] = col.types?.[sf] === 'text' ? `${score}/${total} (${pct}%)` : pct;
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: inst.timezone || 'UTC' });
+      for (const f of col.fields) {
+        if (f === sf) continue;
+        if (!row[f] && (col.types?.[f] === 'date' || /date|_on$|^day$/.test(f))) row[f] = today;
+        else if (!row[f] && /topic|quiz|title|subject|chapter|name|test|exam|skill|area/.test(f)) row[f] = title;
+        else if (!row[f] && /note|missed|weak|comment/.test(f) && missed.length) row[f] = `Missed: ${missed.join(' · ')}`.slice(0, 500);
+      }
+      inst.data[key2] = [...(inst.data[key2] || []), row];
+      await putAppInstance(inst);
+      await checkWatches(inst).catch(() => {});
+      note = `Saved ${pct}% to ${col.label}.`;
+    }
+    record = { score, total, pct, title, ...(missed.length ? { missed } : {}), ...(note ? { note, updates: [note] } : {}) };
   } else throw badRequest('Unknown action.');
   const saved = await putAppOutput({ ...out, acted: { ...(out.acted || {}), [key]: { ...record, at: new Date().toISOString() } } });
   // When the send changed the app's data (or a step started a run), hand back the fresh view so the dashboard moves at once.

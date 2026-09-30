@@ -14,7 +14,7 @@
  */
 import { randomUUID } from 'crypto';
 import { chat } from '../lib/llm.js';
-import { instanceFromApp, cleanGoal, applyGoal } from './appRunner.js';
+import { instanceFromApp, cleanGoal, applyGoal, automationsOf } from './appRunner.js';
 import { mergeFacts } from './agentBrief.js';
 import { FORMATS } from '../data/apps/workflows.js';
 import { cleanDashboard, defaultDashboard, mergeCollections, WIDGET_GUIDE } from '../data/apps/dashboard.js';
@@ -396,6 +396,32 @@ function cleanStarter(starter, collections) {
   return data;
 }
 
+const TODAY_TASK = "Today's exact actions, in order, from the app's data and the calendar: what to do, who to contact, what to send, what's due, and what slipped since yesterday, each one line with how long it takes. If reality has moved away from the plan (missed sessions, no replies, a new deadline), re-plan and say what changed.";
+
+/**
+ * "What should I do today?" is answered before it's asked: the agent that owns
+ * /today (goal apps get one on their planner) runs every weekday morning, and
+ * its latest brief sits near the top of the dashboard.
+ */
+function dailyBrief(inst) {
+  let cmd = inst.commands.find(c => c.agent && /^\/(today|daily|brief|next|morning)\b/.test(c.name));
+  if (!cmd && inst.goal && inst.agents.length && inst.commands.length < 10) {
+    const a = inst.agents.find(x => /plan|coach|strateg|schedul|overse|manag/i.test(`${x.name} ${x.role}`)) || inst.agents[0];
+    cmd = { name: '/today', args: '', description: 'Today’s exact actions, from where things stand', example: '/today', output: 'Today', agent: a.key };
+    inst.commands.push(cmd);
+  }
+  const a = cmd && inst.agents.find(x => x.key === cmd.agent);
+  if (!a) return;
+  const autos = automationsOf(a);
+  if (!autos.some(x => x.type === 'schedule' && /\s(\*|1-5)$/.test(String(x.cron).trim()) && /^\S+\s+\S+\s+\*\s+\*/.test(String(x.cron).trim()))) {
+    a.automations = [...autos, { id: 'today', type: 'schedule', cron: '0 7 * * 1-5', label: 'Weekdays 7:00 am', task: TODAY_TASK, on: true }];
+  }
+  if (!inst.dashboard.some(w => w.type === 'latest' && w.agent === a.key)) {
+    const at = inst.dashboard.findIndex(w => !['banner', 'goal', 'kpis'].includes(w.type));
+    inst.dashboard.splice(at < 0 ? inst.dashboard.length : at, 0, { id: `today-${a.key}`.slice(0, 24), type: 'latest', title: 'Today', agent: a.key, cols: 4 });
+  }
+}
+
 function readmeFor(inst, text) {
   const cols = Object.values(inst.collections || {});
   return `## What it does\n${inst.tagline || text}\n\n## Built from\n> ${text}\n\n## Agents\n${inst.agents.map(a => `- **${a.name}**: ${a.role}`).join('\n')}`
@@ -474,6 +500,7 @@ export async function buildAppFromDescription(uid, prompt, { timezone } = {}) {
   inst.data = cleanStarter(spec.starter, collections);
   inst.dashboard = cleanDashboard(spec.widgets, inst);
   if (inst.dashboard.length < 2) inst.dashboard = defaultDashboard(inst);
+  dailyBrief(inst);
   // Every dashboard can run the app's commands and shows what the agents made,
   // even when the design left those out.
   for (const type of ['actions', 'latest']) {
