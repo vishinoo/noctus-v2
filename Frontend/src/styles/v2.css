@@ -1362,3 +1362,16 @@
 .v2 .batchp .bp-h b { color: var(--n-text); }
 .v2 .batchp .bp-bar { height: 6px; margin: 10px 0 14px; border-radius: 99px; background: var(--v-faint); overflow: hidden; }
 .v2 .batchp .bp-bar span { display: block; height: 100%; border-radius: inherit; background: var(--app-accent, #5b8aff); transition: width .4s ease; }
+
+/* Next steps an agent proposes: Go runs them all (blocks.jsx Steps). */
+.v2 .blk.steps .qhead { display: flex; align-items: center; gap: 10px; }
+.v2 .blk.steps .qhead b { flex: 1; }
+.v2 .blk.steps .stepi { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-top: 1px solid var(--v-edge); }
+.v2 .blk.steps .stepi:first-of-type { border-top: 0; }
+.v2 .blk.steps .stepi .n { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 7px; font-size: 11.5px; font-weight: 700; color: var(--app-accent, #5b8aff); background: color-mix(in srgb, var(--app-accent, #5b8aff) 16%, transparent); }
+.v2 .blk.steps .stepi.done .n { color: #3fd0bd; background: rgba(63, 208, 189, .14); }
+.v2 .blk.steps .stepi .grow { flex: 1; min-width: 0; }
+.v2 .blk.steps .stepi .t { font-weight: 600; font-size: 13.5px; color: var(--n-text); }
+.v2 .blk.steps .stepi .m { font-size: 12.5px; color: var(--v-sub); margin-top: 2px; }
+.v2 .blk.steps .stepi .r { font-size: 11px; color: var(--v-dim); margin-top: 4px; overflow-wrap: anywhere; }
+.v2 .blk.steps .stepi.done .t { color: var(--v-sub); }

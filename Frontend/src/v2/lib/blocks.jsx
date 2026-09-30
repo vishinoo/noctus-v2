@@ -551,7 +551,62 @@ function UploadAsk({ data, ctx }) {
   );
 }
 
-const BLOCKS = { interview: Practice, quiz: Quiz, flashcards: Flashcards, chart: ChartBlock, events: Events, checklist: Checklist, email: EmailBlock, slack: SlackBlock, upload: UploadAsk };
+/**
+ * What the agent would do next ("Investigate the checkout drop-off", "Build
+ * the prototype"): each step runs one of the app's commands (or a plain
+ * request) on the server. Go runs them all, in order; each remembers it ran.
+ */
+function Steps({ data, ctx }) {
+  const steps = (Array.isArray(data.steps) ? data.steps : []).filter(s => str(s?.label) && str(s?.run)).slice(0, 5);
+  const [acted, setActed] = useState(ctx.acted || {});
+  const [busy, setBusy] = useState(null);   // the step running, or 'all'
+  if (!steps.length) return null;
+  if (ctx.compact) return <div className="blk-sum"><Icon name="play" />{steps.length} next step{steps.length === 1 ? '' : 's'} ready to approve.</div>;
+  const ran = (i) => acted[`step:${i}`];
+  const run = async (i) => {
+    const { acted: next, view } = await appsApi.act(ctx.instanceId, ctx.outputId, 'step', i, {});
+    setActed(next); ctx.onActed?.(next);
+    if (view) sendToApp({ type: 'view', view, keepMode: true });
+  };
+  const one = async (i) => {
+    setBusy(i);
+    try { await run(i); toast.success(`Started: ${str(steps[i].label)}`); }
+    catch (e) { toast.error(e.message); }
+    finally { setBusy(null); }
+  };
+  const all = async () => {
+    setBusy('all');
+    let started = 0;
+    for (let i = 0; i < steps.length; i++) {
+      if (ran(i)) continue;
+      try { await run(i); started++; }
+      catch (e) { toast.error(`${str(steps[i].label)}: ${e.message}`); break; }
+    }
+    if (started) toast.success(`Started ${started} step${started === 1 ? '' : 's'}. Results land in Outputs as they finish.`);
+    setBusy(null);
+  };
+  const left = steps.filter((s, i) => !ran(i)).length;
+  const live = ctx.instanceId && ctx.outputId;
+  return (
+    <div className="blk steps">
+      <div className="qhead"><b>{str(data.title) || 'Next steps'}</b>
+        {live && left > 0 && <button className="btn acc sm" disabled={busy !== null} onClick={all}>{busy === 'all' ? <><span className="spin" />Starting…</> : <><Icon name="play" />Go{left > 1 ? `: all ${left}` : ''}</>}</button>}
+        {left === 0 && <span className="dim">All started</span>}
+      </div>
+      {steps.map((s, i) => (
+        <div key={i} className={`stepi${ran(i) ? ' done' : ''}`}>
+          <span className="n">{ran(i) ? <Icon name="check" size={12} /> : i + 1}</span>
+          <div className="grow"><div className="t">{str(s.label)}</div>{str(s.why) && <div className="m">{str(s.why)}</div>}
+            <div className="r mono">{str(s.run)}</div></div>
+          {live && !ran(i) && <button className="btn g sm" disabled={busy !== null} onClick={() => one(i)}>{busy === i ? <span className="spin" /> : 'Run'}</button>}
+          {ran(i) && <span className="dim sm">Started</span>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const BLOCKS = { interview: Practice, quiz: Quiz, flashcards: Flashcards, chart: ChartBlock, events: Events, checklist: Checklist, email: EmailBlock, slack: SlackBlock, upload: UploadAsk, steps: Steps };
 
 /** A rich block, or null to fall back to showing the raw text. */
 export function renderBlock(kind, raw, ctx) {

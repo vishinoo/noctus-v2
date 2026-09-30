@@ -533,6 +533,8 @@ export async function runAgent(inst, agentKey, { request, command = null, args =
       now: new Date().toLocaleString('en-US', { timeZone: inst.timezone || 'UTC', weekday: 'long', hour: 'numeric', minute: '2-digit' }),
       nowTime24: new Date().toLocaleTimeString('en-GB', { timeZone: inst.timezone || 'UTC', hour: '2-digit', minute: '2-digit' }),
       uploadCategories: (inst.uploads || []).map(u => `${u.key}: ${u.label}`).join('; '),
+      // What the app can do next, for proposed next steps the user approves with one click.
+      appCommands: (inst.commands || []).filter(c => !c.hidden).map(c => `${c.name}${c.args ? ' ' + c.args : ''}: ${c.description}${c.each ? ' (does it for every matching row)' : ''}`).join('\n'),
       appData: dataForPrompt(inst, agentLists(inst, agent)),
       // The lists this agent works on, by the names its brief uses, with their size right now.
       ...(agentLists(inst, agent).length ? { yourLists: agentLists(inst, agent).map(k => `${inst.collections[k].label} = appData.${k} (${(inst.data?.[k] || []).length} rows now)`).join('; ') } : {}),

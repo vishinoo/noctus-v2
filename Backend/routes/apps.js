@@ -1029,7 +1029,7 @@ appRoutes.post('/:id/outputs/:oid/act', verifyToken, wrap(async (req, res) => {
   const index = Math.max(0, Math.min(Number(req.body?.index) || 0, 50));
   const payload = req.body?.payload || {};
   const key = `${kind}:${index}`;
-  if (out.acted?.[key]) throw badRequest('That was already sent.');
+  if (out.acted?.[key]) throw badRequest(kind === 'step' ? 'That step already ran.' : 'That was already sent.');
   let record;
   if (kind === 'email') {
     // Sent from their own mail app ("I sent it"): nothing to send, but the app still moves on.
@@ -1040,10 +1040,19 @@ appRoutes.post('/:id/outputs/:oid/act', verifyToken, wrap(async (req, res) => {
   } else if (kind === 'slack') {
     const r = await postToSlack(req.user.uid, payload);
     record = { channel: r.channel };
+  } else if (kind === 'step') {
+    // An approved next step (from the result's steps block, not the page): run it
+    // as the app's command, or as a plain request the app works out.
+    const step = (actionBlocks(out.body, 'steps')[0]?.steps || [])[index];
+    const text = String(step?.run || '').trim();
+    if (!text) throw badRequest('That step has nothing to run.');
+    const inst = await getAppInstance(out.instanceId);
+    const r = text.startsWith('/') ? await runCommand(inst, text, 'step') : await askApp(inst, text);
+    record = { ran: text, outputId: r.output?.outputId || null, note: r.note || null };
   } else throw badRequest('Unknown action.');
   const saved = await putAppOutput({ ...out, acted: { ...(out.acted || {}), [key]: { ...record, at: new Date().toISOString() } } });
-  // When the send changed the app's data, hand back the fresh view so the dashboard moves at once.
-  res.json({ acted: saved.acted, ...(record.updates ? { view: await instanceView(await getAppInstance(out.instanceId)) } : {}) });
+  // When the send changed the app's data (or a step started a run), hand back the fresh view so the dashboard moves at once.
+  res.json({ acted: saved.acted, ...(record.updates || kind === 'step' ? { view: await instanceView(await getAppInstance(out.instanceId)) } : {}) });
 }));
 
 /**

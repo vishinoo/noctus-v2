@@ -142,6 +142,16 @@ Work dates out from todayIso in the context. Use null time for all-day items. On
 {"title": "<short title>", "items": ["<step>", ...]}
 \`\`\``,
   },
+  steps: {
+    label: 'Next steps to approve',
+    group: 'does',
+    help: 'Ends with what it would do next; you press Go (or run one step).',
+    spec: `NEXT STEPS — when your result leads to follow-on work this app can do (investigate a finding, build the thing, contact the people, run the test, re-plan), end with ONE block of 1-5 steps the user can approve with one click:
+\`\`\`noctus-steps
+{"title": "<e.g. Ready when you are>", "steps": [{"label": "<the action, starting with a verb>", "why": "<one line: what it gets them>", "run": "<one of the app's commands from appCommands with its argument filled in, e.g. /outreach Dental clinics wave 1; or a plain request for the app>"}]}
+\`\`\`
+Only steps that Noctus itself does next, in order, each a real command or request, never advice for the user to do by hand. Leave the block out when nothing follows.`,
+  },
 };
 
 // Which form fits which kind of request: the agent chooses per request, so
@@ -155,6 +165,7 @@ const CHOOSER = {
   checklist: 'they will work through steps or tasks → CHECKLIST',
   email: 'the job is writing to a specific person → EMAIL, addressed to them, ready to send',
   slack: 'the job is telling a team or channel → SLACK',
+  steps: 'what you found or made leads to more work this app can do (investigate, build, contact, test, re-plan) → NEXT STEPS at the end, so the user just presses Go',
 };
 
 /** Every format, unless the agent was limited to some (formatMode 'custom'). */
