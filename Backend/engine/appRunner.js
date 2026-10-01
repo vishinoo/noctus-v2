@@ -22,6 +22,7 @@ import { runAgentWorkflow } from './executor.js';
 import { getAppInstance, putAppInstance, putAppOutput, listAppOutputs, bumpAppStat, listKnowledge } from '../data/appStore.js';
 import { getUser } from '../data/store.js';
 import { sendEmailAs, postToSlack, readCalendar } from './appActions.js';
+import { connectedData } from './connectedData.js';
 import { quotes, tickerField } from '../lib/market.js';
 import { autofillRows } from '../autofill/index.js';
 import { categoryFocus } from './categories.js';
@@ -559,6 +560,9 @@ export async function runAgent(inst, agentKey, { request, command = null, args =
         : new Date(iso).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz });
       payload.yourCalendar = `Already booked in the next 14 days (plan around these, never on top of them):\n${cal.slice(0, 60).map(e => `${when(e.start, e.allDay)}${e.allDay ? ' (all day)' : `–${new Date(e.end).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz })}`} ${e.title}`).join('\n')}`;
     }
+    // The business's live numbers from its connected accounts (Shopify, Stripe, QuickBooks).
+    const business = await connectedData(inst).catch(() => '');
+    if (business) payload.connectedData = `Live from the connected accounts (real figures: work from these, cite them):\n${business}`;
     const reqText = `${payload.request} ${args || ''}`;
     payload.files = filesFor(inst, agent, reqText).slice(0, 30).map(f => `${f.name} (${f.uploadLabel}${f.ref ? ` · ${f.ref}` : ''})`).join('; ') || 'none uploaded';
     let result;

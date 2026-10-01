@@ -401,6 +401,27 @@ function cleanStarter(starter, collections) {
   return data;
 }
 
+// The accounts an app works with, from what the user described and what its
+// agents do: named ones ("my Shopify store", "QuickBooks") and the ones its
+// jobs need (outreach sends through Gmail, plans land on the calendar).
+const WANTS = [
+  ['shopify', /\bshopify|online store|e-?commerce|abandoned cart/i],
+  ['quickbooks', /\bquickbooks|bookkeep|accounting|\bbooks\b/i],
+  ['stripe', /\bstripe\b|payments? (?:data|revenue)|\bmrr\b|\barr\b/i],
+  ['hubspot', /\bhubspot\b/i],
+  ['slack', /\bslack\b/i],
+  ['gmail', /\bemail|outreach|cold|follow[- ]?up|inbox|recruit|sponsor|prospect/i],
+  ['gcal', /\bcalendar|schedul|plan|tournament|exam|midterm|training|week/i],
+  ['gsheets', /\bgoogle sheets?|spreadsheet/i],
+  ['edgar', /\bsec\b|filings?|10-?k|10-?q|public compan/i],
+  ['scholar', /\bpapers?|literature|academic|scholar/i],
+  ['rss', /\brss\b|newsletters? to (?:watch|read)|news feed/i],
+];
+function integrationsFor(text, agents = []) {
+  const said = `${text} ${agents.map(a => `${a.role} ${a.brief || ''} ${(a.formats || []).join(' ')}`).join(' ')}`;
+  return ['web', ...WANTS.filter(([, re]) => re.test(said)).map(([k]) => k)];
+}
+
 const TODAY_TASK = "Today's exact actions, in order, from the app's data and the calendar: what to do, who to contact, what to send, what's due, and what slipped since yesterday, each one line with how long it takes. If reality has moved away from the plan (missed sessions, no replies, a new deadline), re-plan and say what changed.";
 
 /**
@@ -495,7 +516,7 @@ export async function buildAppFromDescription(uid, prompt, { timezone } = {}) {
     id: `built-${randomUUID().slice(0, 8)}`, name: String(spec.name || 'My app').slice(0, 48), by: null, builtin: false,
     icon: look.icon, tint: look.tint,
     category: 'Custom', layout: 'generic', tagline: String(spec.tagline || text).slice(0, 140),
-    integrations: ['web'],
+    integrations: integrationsFor(`${text} ${spec.tagline || ''}`, agents),
     uploads: uploads.length ? uploads : GENERIC_FOUNDATION.uploads.map(u => ({ ...u })),
     collections, commands, agents,
   }, uid, { timezone, prompt: text });
