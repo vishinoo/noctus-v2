@@ -97,10 +97,11 @@ const PALETTE = [
 export const TINTS = PALETTE.map(p => p[1]);
 const BY_NAME = new Map(PALETTE.map(([n, h]) => [n, h]));
 
-// Prompt lines for the designer. Both lists carry what each entry suits.
+// Prompt lines for the designer: names only, to keep the design prompt small
+// (the names say what they are; lookFor() matches subjects in code).
 export const LOOK_GUIDE = {
-  icon: `<the icon that shows what this app is about, one of: ${Object.entries(ICON_SUBJECTS).map(([k, v]) => `${k} (${v})`).join('; ')}. Pick the most specific one for the subject; 'target' and 'list' only when nothing else fits>`,
-  accent: `<the app's colour: the name of one of ${PALETTE.map(([n, , s]) => `${n} (${s})`).join('; ')}. Pick by the subject's feel, not by habit>`,
+  icon: `<the most specific icon for the subject, one of: ${Object.keys(ICON_SUBJECTS).join(', ')}; 'target' or 'list' only if nothing fits>`,
+  accent: `<a colour by the subject's feel, one of: ${PALETTE.map(([n]) => n).join(', ')}>`,
 };
 
 const rgb = (hex) => [1, 3, 5].map(i => parseInt(String(hex).slice(i, i + 2), 16));

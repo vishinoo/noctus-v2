@@ -89,6 +89,9 @@ export async function chat({ system, messages, maxTokens = 800, reasoning, small
         break;
       } catch (e) {
         console.warn(`[llm] ${p.name} error:`, e.message);
+        // Bigger than the provider's per-request limit ("Request too large… Limit 8000,
+        // Requested 8233"): waiting can't fix it, so the next provider gets it now.
+        if (e?.status === 413 && /too large/i.test(e.message || '')) break;
         if (isDaily(e)) {
           exhausted.set(`${p.name}:${model}`, dailyReset(e));
           console.warn(`[llm] ${p.name} ${model} is out for the day; skipping it until ${new Date(exhausted.get(`${p.name}:${model}`)).toLocaleTimeString()}`);

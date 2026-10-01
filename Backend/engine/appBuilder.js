@@ -96,18 +96,15 @@ ${WIDGET_GUIDE}
 
 Rules:
 - 1-4 collections that hold exactly what this user tracks, with fields that fit it (numbers as number types so charts and totals work).
-- A batch command ("each") runs its agent once per matching row and gives one personalised result per row, all in one output (a campaign's emails land together, with Send all). Use it whenever the job is per person or per item. "match" keeps the rows the argument names ("$args", e.g. that campaign), "unless" skips rows already done (by their status), "due" keeps only rows whose date field is at least that many days old. The people or items list then needs what the job runs on: their email (for outreach), a status with options that the results move along (e.g. New, Emailed, Followed up, Replied, Meeting booked, Not interested), a last-contacted date, and a notes or hook field the research fills for personalising.
-- Chasing is automatic: the agent that follows up gets a daily schedule and a batch command with "due" (e.g. status Emailed, last contacted 3+ days ago), so each morning it writes the follow-ups that are due and stops at rows that replied.
-- A research agent (Web search) writes what it finds into the list as rows (a prospect's name, company, role, public email if there is one, and why they fit), never only into prose, so the batch command can run on them.
-- The overseer also answers "what should I do today?": give it a /today command that lists today's exact actions from the app's data, in order (who to contact, what to send, what's due, what slipped), and re-plans when the data shows reality has moved away from the plan.
-- When there are waves, the dashboard lets the user create one (a form on the waves list), launch it (the batch command in the banner or actions), and see the people move by status (a board).
-- An agent that writes to people who don't know the user (outreach, networking, sales, sponsors, recruiters) carries the craft of messages that get replies in its instructions: under 120 words; open with the one specific thing about this person that made the user write (from their row, notes or research), never flattery or "I hope this finds you well"; one line on who the user is; one small ask that's easy to say yes to; a subject line under 7 words that reads like a colleague wrote it. Follow-ups are 2-4 lines that add something new.
-- When the outcome needs something built (a landing page, a waitlist, an event or sign-up page, a clickable prototype of a product idea), an agent builds it with the "page" format, and its sign-up form fills one of the lists (a waitlist, attendees, testers), so what's built feeds the rest of the app. Say so in that agent's role and brief ("Builds the landing page and waitlist; sign-ups land in #[Waitlist]").
-- When the user asks whether something is worth doing (an opportunity, a market, competing with a company, "find me a business"), the research agent's result is a decision memo: the thesis, evidence, counterevidence, unknowns, the wedge, and the cheapest experiments, with sources. It writes the companies or people worth contacting into a list, so pursuing it is one batch command away.
-- Watching over time (opportunities, competitors, prices, news, job postings): the research agent runs on a daily schedule, adds only new findings as rows, and when it sees more of something already there it updates that row (evidence count up by 1, last seen, the new source) instead of adding a duplicate. Its list has fields for how strong it is (score or evidence count), first seen, last seen and sources.
-- Every agent ends its results with the next steps it would take (the "steps" format: the app's own commands), so after research or a plan the user presses Go and the next stage runs.
-- Money goals ("$25k invested by 23", "turn $1,000 into $10,000"): the overseer answers "can I afford this?" and "what if…" with the effect on the goal (how much later, what changes each month), not a yes or no.
-- Emails, messages and posts are results (the "email" or "slack" format, with Send and Send all), never rows in a list: no "drafts", "emails" or "messages" collection. The list keeps the people and where each one stands.
+- Per-person or per-item work is a batch command ("each"): its agent writes one personalised result per matching row, all in one output (a campaign's emails together, with Send all). "match" keeps the rows the argument names ("$args"), "unless" skips rows already done, "due" keeps rows whose date is at least N days old. Such lists carry what the job needs: email, a status with options (New, Emailed, Followed up, Replied, Meeting booked, Not interested), last contacted, and a notes or hook field.
+- Follow-ups run themselves: the chasing agent gets a daily schedule and a batch with "due" (Emailed, 3+ days), and stops at rows that replied.
+- Research agents (Web search) write what they find as rows (name, company, role, public email, why they fit), not only prose. Watching over time: a daily run that adds new findings and updates a repeat's row (evidence count +1, last seen, source) instead of duplicating it.
+- "Is this worth doing?" (a market, an opportunity, competing with a company) gets a decision memo: thesis, evidence, counterevidence, unknowns, wedge, cheapest experiments, sources; plus the companies or people to contact as rows.
+- Things to build (landing page, waitlist, event or sign-up page, clickable prototype) are an agent's job with the "page" format; its form fills one of the lists (waitlist, attendees, testers).
+- The overseer has /today: today's exact actions in order from the data, re-planned when reality moved. Money goals: it answers "can I afford this?" by the effect on the goal.
+- Agents end results with next steps (the "steps" format, using the app's commands) so the user presses Go for the next stage.
+- Outreach agents' instructions carry the craft: under 120 words, open with one specific thing about the person, one line on who the user is, one small ask, a plain short subject; follow-ups 2-4 lines adding something new.
+- Emails and posts are results (Send / Send all), never rows: no drafts or messages list. With waves, the dashboard has a form to create one, the launch command, and a board of people by status.
 
 - Make entering data picking, not typing: every field with a fixed set of values (urgency, status, priority, type, stage, yes/no) gets "options" listing them (e.g. urgency: ["Urgent","Soon","Normal","Not urgent"]); every field that names a record in another collection gets "refs" (an assignment's course → "courses"); dates are "date" and times of day "time".
 - "starter" holds ONLY rows the user actually gave in their description (their tickers, their courses...). Never invent sample rows; omit it otherwise.
@@ -298,6 +295,7 @@ export function cleanSpec(spec, { collections = {}, uploads = [], agentKeys = []
     seen.add(cmd.name);
     return cmd;
   }).filter(Boolean);
+  writesFromBriefs(agents, collections);
   promoteBatches(agents, commands, collections);
   timeBatches(agents, commands, collections);
   return { agents, commands };
@@ -312,7 +310,20 @@ const STOPPED = /repl|meeting|booked|call|interview|not interested|declin|closed
  * are already finished (replied, booked, not interested…), whatever the
  * design left out.
  */
+// Statuses that mean someone was already contacted (or is finished with): a launch never emails them again.
+const CONTACTED = /email|contact|sent|reach|follow|repl|meeting|booked|call|interview|demo|signed|customer|paid|churn|not interested|declin|closed|won|lost|unsub|bounced/i;
+
 function timeBatches(agents, commands, collections) {
+  // An outreach launch ("/outreach <campaign>") skips everyone already contacted.
+  for (const cmd of commands) {
+    if (!cmd.each || cmd.each.due) continue;
+    const a = agents.find(x => x.key === cmd.agent);
+    if (!/\b(write|writes|draft|drafts|compose|composes|send|sends|email|emails)\b[^.]{0,50}\bemails?\b|\boutreach\b/i.test(`${a?.brief || ''} ${a?.role || ''}`)) continue;
+    const col = collections[cmd.each.collection];
+    const sf = col?.fields.find(f => /status|stage/.test(f));
+    const done = (col?.options?.[sf] || []).filter(o => CONTACTED.test(o));
+    if (sf && done.length && !cmd.each.match?.[sf]) cmd.each.unless = { ...(cmd.each.unless || {}), [sf]: [...new Set([...(cmd.each.unless?.[sf] || []), ...done])] };
+  }
   for (const cmd of commands) {
     if (!cmd.each?.due) continue;
     const col = collections[cmd.each.collection];
@@ -338,14 +349,35 @@ const sing = (w) => String(w || '').toLowerCase().replace(/[^a-z0-9]/g, '').repl
 const PER_ROW = /\b(for each|for every|each (?:one|row|of them|person|contact|prospect|lead|item|client|applicant)|one \w+ (?:per|for each|for every))\b/i;
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/**
+ * An agent whose own brief fills a list ("…builds #[Market Opportunities]",
+ * "adds them to Prospects") may write to it, even when the design left
+ * "writes" empty: otherwise what it finds never lands in the app.
+ */
+function writesFromBriefs(agents, collections) {
+  const FILLS = /\b(build|builds|add|adds|write|writes|fill|fills|log|logs|record|records|create|creates|update|updates|keep|keeps|put|puts|save|saves)\b/i;
+  for (const a of agents) {
+    const text = `${a.brief || ''} ${a.role || ''}`;
+    if (!FILLS.test(text)) continue;
+    for (const [k, c] of Object.entries(collections)) {
+      if (a.writes.includes(k)) continue;
+      const named = text.includes(`#[${c.label}]`) || new RegExp(`\\b(?:into|to|in|onto)\\s+(?:the\\s+|your\\s+|my\\s+)?(?:#\\[)?${esc(c.label)}\\b`, 'i').test(text);
+      if (named) a.writes.push(k);
+    }
+  }
+}
+
 function promoteBatches(agents, commands, collections) {
   const byLabel = (l) => Object.keys(collections).find(k => sing(collections[k].label) === sing(l) || sing(k) === sing(l));
   const eachFor = (agent, args = '') => {
     const brief = agent?.brief || '';
     // Finding new rows (research) isn't working through existing ones.
-    if (!PER_ROW.test(brief) || ((agent.tools || []).includes('Web search') && /\b(search|find|finds|discover)/i.test(brief))) return null;
+    if ((agent.tools || []).includes('Web search') && /\b(search|find|finds|discover)/i.test(brief)) return null;
     const key = byLabel(brief.match(/#\[([^\]]+)\]/)?.[1]);
     if (!key) return null;
+    // Per row: the brief says so ("for each"), or it writes emails to the people in a list that has their addresses.
+    const writesEmails = /\b(write|writes|draft|drafts|compose|composes|send|sends)\b[^.]{0,50}\bemails?\b/i.test(`${brief} ${agent.role || ''}`);
+    if (!PER_ROW.test(brief) && !(writesEmails && collections[key].fields.some(f => /e-?mail/i.test(f)))) return null;
     const col = collections[key];
     const each = { collection: key };
     // "/write <campaign>" → the field that names a campaign (wave, campaign, campaign_id…).
@@ -448,9 +480,11 @@ function dailyBrief(inst) {
   }
 }
 
-function readmeFor(inst, text) {
+function readmeFor(inst, text, mission = null) {
   const cols = Object.values(inst.collections || {});
-  return `## What it does\n${inst.tagline || text}\n\n## Built from\n> ${text}\n\n## Agents\n${inst.agents.map(a => `- **${a.name}**: ${a.role}`).join('\n')}`
+  // The plan it was built to (DECOMPOSE GOAL): every job, by stage, so it's clear what the app covers.
+  const system = mission?.jobs?.length ? `\n\n## The system\n${mission.jobs.map(j => `- **${j.stage || 'job'}**: ${j.job}${j.produces ? ` → ${j.produces}` : ''}${j.when && j.when !== 'on request' ? ` (${j.when})` : ''}`).join('\n')}` : '';
+  return `## What it does\n${inst.tagline || text}\n\n## Built from\n> ${text}${system}\n\n## Agents\n${inst.agents.map(a => `- **${a.name}**: ${a.role}`).join('\n')}`
     + (cols.length ? `\n\n## What it tracks\n${cols.map(c => `- **${c.label}**: ${c.fields.join(', ')}`).join('\n')}` : '')
     + (inst.uploads?.length ? `\n\n## What to upload\n${inst.uploads.map(u => `- **${u.label}** (${u.exts.join(', ')}): ${u.to}`).join('\n')}` : '');
 }
@@ -467,12 +501,40 @@ const exposed = (status, message) => Object.assign(new Error(message), { status,
  * or unusable gets one retry asking for a compact app. If that fails too, it
  * throws an error the build page shows, never a blank placeholder app.
  */
+const DECOMPOSE = `You plan the system that achieves someone's objective. From their message, work out what a world-class team would set up to get them there, and return ONE JSON object:
+{"outcome": "<the result they want, one line>", "deadline": "YYYY-MM-DD" | null,
+ "jobs": [{"job": "<what gets done, concrete, e.g. weekly training program around classes>", "stage": "research" | "plan" | "execute" | "build" | "monitor", "produces": "<the finished result: rows in a list, emails sent in a batch, a page, a plan on the calendar, a memo>", "when": "once" | "on request" | "daily" | "weekly" | "<when something happens>"}],
+ "lists": ["<the data the system keeps, with its key fields, e.g. Workouts (date, type, minutes, effort)>"],
+ "inputs": ["<what they can upload or connect, e.g. Strava export, syllabus PDF, Shopify>"]}
+Rules: 6-14 jobs covering everything the objective needs: what they asked for and what an expert would add (nutrition for a fitness goal, follow-ups for outreach, a landing page for a new business). Every job is something an AI app can do with web search, uploads, lists, emails, the calendar and web pages it builds. Always include the monitor job that compares reality with the plan and re-plans, and the daily "what to do today". Dates are real, from today. JSON only.`;
+
+/**
+ * DECOMPOSE GOAL: the objective as the system that pursues it (the jobs, by
+ * stage, the data, the inputs), so the design covers all of it instead of the
+ * first few things that come to mind. Null when it can't be worked out; the
+ * design then goes ahead from the description alone.
+ */
+async function decompose(text, today) {
+  const r = await chat({ system: DECOMPOSE, messages: [{ role: 'user', content: `Today is ${today}.\n\n${text}` }], maxTokens: 3000, reasoning: 'low' }).catch(() => null);
+  const m = safeJson(r?.text);
+  if (!m || !Array.isArray(m.jobs) || !m.jobs.length) return null;
+  const s = (v, n) => String(v ?? '').slice(0, n);
+  return {
+    outcome: s(m.outcome, 200), deadline: /^\d{4}-\d{2}-\d{2}$/.test(m.deadline || '') ? m.deadline : null,
+    jobs: m.jobs.slice(0, 14).map(j => ({ job: s(j?.job, 140), stage: s(j?.stage, 12), produces: s(j?.produces, 140), when: s(j?.when, 40) })).filter(j => j.job),
+    lists: (Array.isArray(m.lists) ? m.lists : []).slice(0, 6).map(x => s(x, 140)),
+    inputs: (Array.isArray(m.inputs) ? m.inputs : []).slice(0, 6).map(x => s(x, 80)),
+  };
+}
+
 async function designApp(uid, text) {
   const brief = await briefFor(uid, text);
+  const today = new Date().toLocaleDateString('en-CA');
+  const mission = await decompose(text, today);
+  const plan = mission ? `\n\nTHE SYSTEM TO BUILD (worked out from their objective). Cover every job: each becomes an agent, an agent command, a batch, a schedule or a data command. Merge related jobs into one agent so there are at most 6 agents, and keep each list's key fields:\n${JSON.stringify(mission)}` : '';
   let last = null;
   for (const attempt of [0, 1]) {
-    const today = new Date().toLocaleDateString('en-CA');
-    last = await chat({ system: SYSTEM, messages: [{ role: 'user', content: `Today is ${today}.\n\n${text}${brief}${attempt ? COMPACT : ''}` }], maxTokens: 10000, reasoning: 'low' });
+    last = await chat({ system: SYSTEM, messages: [{ role: 'user', content: `Today is ${today}.\n\n${text}${plan}${brief}${attempt ? COMPACT : ''}` }], maxTokens: 10000, reasoning: 'low' });
     const spec = safeJson(last.text);
     const collections = attachChoices(mergeCollections({}, spec?.collections), spec?.collections);
     // Emails and messages are results (with Send / Send all), not rows: a list
@@ -489,7 +551,7 @@ async function designApp(uid, text) {
       const a = agents.find(x => /plan|coach|schedul/i.test(`${x.name} ${x.role}`)) || agents[0];
       a.trigger = { ...a.trigger, schedule: { cron: '0 18 * * 0', label: 'Sundays 6:00 pm', task: 'Look at last week against the plan: what got done, what was missed and why. Then re-plan the week ahead from where things actually stand, and say the one thing that matters most this week.', on: true } };
     }
-    if (spec && agents.length && Object.keys(collections).length) return { spec, collections, uploads, agents, commands };
+    if (spec && agents.length && Object.keys(collections).length) return { spec, collections, uploads, agents, commands, mission };
     console.warn(`[build] attempt ${attempt + 1} unusable: provider=${last.provider} finish=${last.finish} error=${last.error || '-'} chars=${last.text.length} parsed=${!!spec}`);
     // Retrying can't help when there is no model, or every provider is rate-limited.
     if (last.error === 'none' || last.error === 'rate_limited') break;
@@ -506,7 +568,7 @@ async function designApp(uid, text) {
 export async function buildAppFromDescription(uid, prompt, { timezone } = {}) {
   const text = String(prompt || '').trim();
 
-  const { spec, collections, uploads, agents, commands } = await designApp(uid, text);
+  const { spec, collections, uploads, agents, commands, mission } = await designApp(uid, text);
 
   // A look that suits the subject and doesn't repeat one of the user's other apps.
   const others = await listAppInstances(uid).catch(() => []);
@@ -539,6 +601,6 @@ export async function buildAppFromDescription(uid, prompt, { timezone } = {}) {
     inst.dashboard.splice(at < 0 ? inst.dashboard.length : at + 1, 0, { id: 'now', type: 'now', title: 'What Noctus is doing', cols: 2 });
   }
   if (inst.goal) applyGoal(inst, inst.goal);   // a goal always shows on the dashboard
-  inst.readme = readmeFor(inst, text);
+  inst.readme = readmeFor(inst, text, mission);
   return { instance: inst, foundation: 'custom', usedModel: true };
 }
