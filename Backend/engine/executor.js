@@ -731,7 +731,10 @@ function validateConnectivity(nodes, edges) {
   const trigger = nodes.find(n => n.type === 'trigger');
   if (!trigger) throw new Error('Workflow has no trigger node. Add a trigger to define when this agent runs.');
 
-  const disconnected = findDisconnectedNodes(nodes, edges, trigger.id);
+  // Every trigger starts the graph (an app agent has one per automation: a weekly
+  // review and a weekday brief), and a trigger left unwired is harmless, not an error.
+  const triggers = nodes.filter(n => n.type === 'trigger').map(n => n.id);
+  const disconnected = findDisconnectedNodes(nodes, edges, triggers).filter(n => n.type !== 'trigger');
   if (disconnected.length) {
     const names = disconnected.map(n => `"${n.label}"`).join(', ');
     throw new Error(
