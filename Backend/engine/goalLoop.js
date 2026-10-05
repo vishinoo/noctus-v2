@@ -28,6 +28,7 @@ import { chat } from '../lib/llm.js';
 import { getAppInstance, putAppInstance, listAppOutputs, listAllAppInstances } from '../data/appStore.js';
 import { goalView, automationsOf } from './appRunner.js';
 import { editData } from './dataEditor.js';
+import { ensureMission, measure } from './missionMetrics.js';
 import { withMeter, currentMeter, flush } from '../billing/meter.js';
 import { creditAllowance } from '../billing/gate.js';
 
@@ -91,7 +92,7 @@ function autoOf(inst) {
 
 const SYSTEM = `You run the goal loop of a personal system someone built in Noctus to reach a goal. Your job is not to describe their data: it's to manage the system so they reach the goal, and make their next decision easy and consequential.
 
-You get: the goal and days left; every list (fields and rows; a dated list comes split into "logged" = what they actually did, "missed" = past rows not marked done, and "upcoming" = the plan ahead, with days since the last log); the latest results from the app's agents; your previous assessment; plan changes you made before and whether the user kept or undid them; open measurement requests.
+You get: the mission (objective, metrics with targets and their CURRENT values measured from the data, milestones on the path with what "done" means, constraints, risks); the goal and days left; every list (fields and rows; a dated list comes split into "logged" = what they actually did, "missed" = past rows not marked done, and "upcoming" = the plan ahead, with days since the last log); the latest results from the app's agents; your previous assessment; plan changes you made before and whether the user kept or undid them; open measurement requests.
 
 Return ONE JSON object and nothing else:
 {"assessment": [{"label": "<a capability or driver that decides the goal, e.g. Conditioning, Demo conversion>", "score": 0-10 | null, "note": "<the evidence, with numbers>"}],
@@ -101,22 +102,33 @@ Return ONE JSON object and nothing else:
           "command": "/<one of the app's commands> <args>" | null, "delegate": "<a job Noctus can do itself right now through the app's agents (analyse, research, draft, plan), in full>" | null},
  "evidence": [{"text": "<a fact from the rows or results>", "source": "<list or result name>"}],
  "change": null | {"title": "<what you changed, e.g. Moved Thursday's hard session to Friday>", "why": "<the evidence, e.g. you slept 5h20 and reported high fatigue>", "request": "<the change to the app's rows, in full, for the data editor>"},
- "asks": [{"list": "<list key>", "field": "<field>", "prompt": "<what to measure, how: Test your vertical: 3 attempts, best score>", "why": "<why you need it now>"}]}
+ "asks": [{"list": "<list key>", "field": "<field>", "prompt": "<what to measure, how: Test your vertical: 3 attempts, best score>", "why": "<why you need it now>"}],
+ "milestones": [{"id": "<milestone id>", "status": "done" | "active" | "next" | "blocked" | "at_risk", "progress": 0-100, "note": "<what's done and what's left, from the data>"}]}
 
 Rules:
 - 2 to 5 assessment items: the few drivers that decide THIS goal (for a tournament: conditioning, explosiveness, skill, recovery; for MRR: leads, conversion, ARPU). Score how strong they are on that driver right now, 0-10, from evidence — not how much of the plan is done. null when there's no data, and say what's missing.
 - Read the free text (notes, comments, how it felt): "felt terrible", "slept 5h20", "knee hurts", "skipped, too busy" are evidence, as much as numbers are.
 - An "upcoming" plan exists when there are upcoming rows: never say the plan is missing then. Judge whether the plan still fits what the logs show.
 - Never invent numbers or events. Every number you state must be in the rows or results.
+- "delegate" is almost always set: the part of moving the active milestone forward that Noctus can do itself today through the app's agents (find the trails, draft the outreach, build the budget, research the competitors, turn the plan into rows), written as a full instruction with where the results go. Null only when nothing in it can be done without the user.
 - "next" is ONE thing THE USER does today (today's session from the plan, as it stands after your change; a call to make; a page to write), sized to what's realistic for them, with concrete steps. Never "adjust the plan" or "review the data": that's your job, done through "change". Use a command when one starts it; set "delegate" when part of it is work Noctus can do for them (research, drafting, analysis).
 - "change": when the logs say the upcoming plan no longer fits, change it — poor sleep or high fatigue or pain → lighten the next 1-2 sessions and push the next hard one back; missed sessions → reschedule what matters, drop what doesn't; a pattern (long sessions get skipped) → reshape them. Name the rows and amounts in the request ("reduce 2026-10-06 duration from 50 to 40 min and intensity 3→2; move the next intensity-3 session one day later"). Never touch logged rows. Don't re-make a change they undid. When the plan still fits, null.
-- "asks": at most 2, only for a measurement that decides the assessment or whether the plan is working and that hasn't been logged in 4+ days (or never). Use a real list key and field. Usually empty when data is fresh.
+- "asks": never for something Noctus computes from rows or live data (rates, totals, averages, P&L, portfolio value, anything in the metrics' measuredAs): only raw measurements a person takes (a test result, body weight, a mock-exam score, a count only they know). At most 2, only for a measurement that decides the assessment or whether the plan is working and that hasn't been logged in 4+ days (or never). Use a real list key and field. Usually empty when data is fresh.
+- The metrics' current values are measured from the data: use them as they are, never recompute or contradict them. The trajectory compares them with their targets and the time left.
+- Every milestone gets a status: "done" only when its "done when" is visible in the data or results; exactly one "active" (the one being worked on now); "next" for the ones after it (waiting on an earlier milestone is "next", not blocked); "blocked" only when the active work can't move without something from the user (say what); "at_risk" when its date is close and progress is short.
+- The bottleneck is the metric or milestone furthest behind, or the thing stopping it. "next" moves the active milestone or the bottleneck forward today.
 - If there's almost no data yet, say so in the trajectory (status unknown), make "next" the first concrete step, and ask for a baseline measurement.`;
 
-function promptFor(inst, outputs, prev) {
+function promptFor(inst, outputs, prev, metrics) {
   const g = goalView(inst);
+  const m = inst.mission;
   return JSON.stringify({
     today: todayIn(inst), app: inst.name,
+    mission: m ? {
+      objective: m.objective, constraints: m.constraints, risks: m.risks,
+      metrics: metrics.map(x => ({ key: x.key, label: x.label, target: x.target, unit: x.unit, direction: x.direction, current: x.current, measuredAs: x.basis })),
+      milestones: m.milestones.map(x => ({ id: x.id, title: x.title, by: x.by, doneWhen: x.done_when, lastStatus: prev.state?.milestones?.find(y => y.id === x.id)?.status || null })),
+    } : null,
     goal: g ? { title: g.title, date: g.date, daysLeft: g.daysLeft ?? null, week: g.week, weeks: g.weeks, success: g.measure || null } : null,
     lists: listsFor(inst),
     commands: (inst.commands || []).map(c => `${c.name} ${c.args || ''}: ${clip(c.description, 80)}`),
@@ -144,6 +156,12 @@ function cleanState(s, inst) {
       delegate: next.delegate ? clip(next.delegate, 600) : null,
     } : null,
     evidence: (Array.isArray(s.evidence) ? s.evidence : []).slice(0, 6).filter(e => e?.text).map(e => ({ text: clip(e.text, 200), source: clip(e.source, 40) })),
+    // The path: the mission's milestones with where each stands.
+    milestones: (inst.mission?.milestones || []).map(m => {
+      const v = (Array.isArray(s.milestones) ? s.milestones : []).find(x => x?.id === m.id) || {};
+      const status = ['done', 'active', 'next', 'blocked', 'at_risk'].includes(v.status) ? v.status : 'next';
+      return { ...m, status, progress: status === 'done' ? 100 : Math.max(0, Math.min(100, Math.round(Number(v.progress) || 0))), note: clip(v.note, 200) };
+    }),
   };
 }
 
@@ -169,16 +187,30 @@ async function doReview(instanceId, { reason, uid }) {
   let inst = await getAppInstance(instanceId);
   if (!inst || (uid && inst.uid !== uid) || !inst.goal?.title) return inst ? loopOf(inst) : null;
   const prev = loopOf(inst);
+  // The mission it's reviewed against (compiled once; again if the goal changed), and its metrics, measured.
+  const missionChanged = await ensureMission(inst).catch(e => { console.warn('[goal-loop] mission:', e.message); return false; });
+  const metrics = await measure(inst);
   const outputs = await listAppOutputs(inst, 8).catch(() => []);
-  const r = await chat({ system: SYSTEM, messages: [{ role: 'user', content: promptFor(inst, outputs, prev) }], maxTokens: 4000, reasoning: 'low' });
-  let raw = null;
-  try { raw = JSON.parse(String(r.text || '').match(/\{[\s\S]*\}/)?.[0] || 'null'); } catch { raw = null; }
+  let r = null, raw = null;
+  // One more try when the reply was cut off or didn't parse (or the AI was briefly at its limit).
+  for (let attempt = 0; attempt < 2 && !raw; attempt++) {
+    if (attempt) await new Promise(res => setTimeout(res, 8000));
+    r = await chat({ system: SYSTEM, messages: [{ role: 'user', content: promptFor(inst, outputs, prev, metrics) }], maxTokens: attempt ? 7000 : 5000, reasoning: 'low' });
+    try { raw = JSON.parse(String(r.text || '').match(/\{[\s\S]*\}/)?.[0] || 'null'); } catch { raw = null; }
+  }
   if (!raw) {
     console.warn('[goal-loop] review failed:', r.error || 'unreadable reply');
     if (reason === 'asked') throw Object.assign(new Error(r.error === 'rate_limited' ? 'The AI is at its limit right now. Try again in a minute.' : 'The review didn’t finish. Try again.'), { status: 503, expose: true });
     return prev;
   }
-  const state = cleanState(raw, inst);
+  const state = { ...cleanState(raw, inst), metrics };
+  // The path moves in order: only the first unfinished milestone is active (or blocked / at risk); the rest are next.
+  const first = state.milestones.findIndex(x => x.status !== 'done');
+  state.milestones.forEach((x, i) => {
+    if (x.status === 'done' || first < 0) return;
+    if (i === first) { if (x.status === 'next') x.status = 'active'; }
+    else if (x.status !== 'at_risk') x.status = 'next';
+  });
   // Nothing logged yet: a score would be made up, so they show as unknown.
   if (!Object.values(inst.data || {}).some(rows => (rows || []).some(r => !r.__sample))) state.assessment.forEach(a => { a.score = null; });
 
@@ -200,19 +232,22 @@ async function doReview(instanceId, { reason, uid }) {
     } catch (e) { console.warn('[goal-loop] plan change failed:', e.message); }
   }
 
-  // Asks: only real lists and fields, nothing already open for the same field.
+  // Asks: only real lists and fields, nothing already open for the same field, and
+  // never a number Noctus measures itself (a metric's field).
   const open = prev.asks.filter(a => a.status === 'open');
+  const measured = new Set((inst.mission?.metrics || []).filter(m => m.bind?.list).map(m => `${m.bind.list}.${m.bind.field || m.bind.symbol || ''}`));
   const asks = (Array.isArray(raw.asks) ? raw.asks : []).slice(0, 2).filter(a => inst.collections?.[a?.list]?.fields.includes(a.field)
-    && !open.some(o => o.list === a.list && o.field === a.field))
+    && !open.some(o => o.list === a.list && o.field === a.field) && !measured.has(`${a.list}.${a.field}`))
     .map(a => ({ id: uuidv4().slice(0, 8), list: a.list, field: a.field, prompt: clip(a.prompt, 160), why: clip(a.why, 240), status: 'open', at: new Date().toISOString() }));
 
   // Save onto the freshest copy, so nothing the user did meanwhile is lost.
   const fresh = (await getAppInstance(instanceId)) || inst;
   if (change) fresh.data = inst.data;
+  if (missionChanged) fresh.mission = inst.mission;
   const loop = loopOf(fresh);
   fresh.loop = {
     ...loop,
-    state: { ...state, auto: autoOf(fresh) },
+    state: { ...state, metrics: await measure(fresh), auto: autoOf(fresh) },
     reviewedAt: new Date().toISOString(), reason,
     changes: change ? [change, ...loop.changes].slice(0, KEEP_CHANGES) : loop.changes,
     asks: [...asks, ...loop.asks.filter(a => a.status === 'open' || Date.now() - Date.parse(a.at) < 7 * DAY)].slice(0, 8),

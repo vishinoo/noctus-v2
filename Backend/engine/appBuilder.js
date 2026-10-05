@@ -14,6 +14,7 @@
  */
 import { randomUUID } from 'crypto';
 import { chat } from '../lib/llm.js';
+import { compileGoal, goalFromMission } from './goalCompiler.js';
 import { instanceFromApp, cleanGoal, applyGoal, automationsOf } from './appRunner.js';
 import { mergeFacts } from './agentBrief.js';
 import { FORMATS } from '../data/apps/workflows.js';
@@ -107,7 +108,7 @@ Rules:
 - Emails and posts are results (Send / Send all), never rows: no drafts or messages list. With waves, the dashboard has a form to create one, the launch command, and a board of people by status.
 
 - Make entering data picking, not typing: every field with a fixed set of values (urgency, status, priority, type, stage, yes/no) gets "options" listing them (e.g. urgency: ["Urgent","Soon","Normal","Not urgent"]); every field that names a record in another collection gets "refs" (an assignment's course → "courses"); dates are "date" and times of day "time".
-- "starter" holds ONLY rows the user actually gave in their description (their tickers, their courses...). Never invent sample rows; omit it otherwise.
+- "starter" holds ONLY rows the user actually gave in their description (their tickers, their courses...), with ONLY the values they gave: "I hold NVDA" is {"ticker":"NVDA"} with shares, cost and dates left out (the user fills them in). Never invent sample rows or numbers; omit it otherwise.
 - 1-4 upload categories, named for the files this user will really upload. Agents read documents and spreadsheets only (pdf, docx, txt, md, csv, xlsx): never make categories for videos, audio or photos. Spreadsheets of rows (a stock count, a transactions export, a roster) get "importTo" so each upload updates that collection.
 - Dates: today is given with the request. Examples and dates you write are real upcoming dates from today, never past years.
 - Never make an agent for what a button already does: recording a row is a data command (an "effect", no AI), and sending is the Send button on the email the drafting agent wrote. So no "Logger", "Sender" or "Updater of one field" agents; spend agents on work that needs thinking. When the user names several jobs (tracking, ordering, managing), each of those gets its own agent.
@@ -482,7 +483,7 @@ function dailyBrief(inst) {
 
 function readmeFor(inst, text, mission = null) {
   const cols = Object.values(inst.collections || {});
-  // The plan it was built to (DECOMPOSE GOAL): every job, by stage, so it's clear what the app covers.
+  // The plan it was built to (the compiled mission): every job, by stage, so it's clear what the app covers.
   const system = mission?.jobs?.length ? `\n\n## The system\n${mission.jobs.map(j => `- **${j.stage || 'job'}**: ${j.job}${j.produces ? ` → ${j.produces}` : ''}${j.when && j.when !== 'on request' ? ` (${j.when})` : ''}`).join('\n')}` : '';
   return `## What it does\n${inst.tagline || text}\n\n## Built from\n> ${text}${system}\n\n## Agents\n${inst.agents.map(a => `- **${a.name}**: ${a.role}`).join('\n')}`
     + (cols.length ? `\n\n## What it tracks\n${cols.map(c => `- **${c.label}**: ${c.fields.join(', ')}`).join('\n')}` : '')
@@ -501,37 +502,16 @@ const exposed = (status, message) => Object.assign(new Error(message), { status,
  * or unusable gets one retry asking for a compact app. If that fails too, it
  * throws an error the build page shows, never a blank placeholder app.
  */
-const DECOMPOSE = `You plan the system that achieves someone's objective. From their message, work out what a world-class team would set up to get them there, and return ONE JSON object:
-{"outcome": "<the result they want, one line>", "deadline": "YYYY-MM-DD" | null,
- "jobs": [{"job": "<what gets done, concrete, e.g. weekly training program around classes>", "stage": "research" | "plan" | "execute" | "build" | "monitor", "produces": "<the finished result: rows in a list, emails sent in a batch, a page, a plan on the calendar, a memo>", "when": "once" | "on request" | "daily" | "weekly" | "<when something happens>"}],
- "lists": ["<the data the system keeps, with its key fields, e.g. Workouts (date, type, minutes, effort)>"],
- "inputs": ["<what they can upload or connect, e.g. Strava export, syllabus PDF, Shopify>"]}
-Rules: 6-14 jobs covering everything the objective needs: what they asked for and what an expert would add (nutrition for a fitness goal, follow-ups for outreach, a landing page for a new business). Every job is something an AI app can do with web search, uploads, lists, emails, the calendar and web pages it builds. Always include the monitor job that compares reality with the plan and re-plans, and the daily "what to do today". Dates are real, from today. JSON only.`;
-
-/**
- * DECOMPOSE GOAL: the objective as the system that pursues it (the jobs, by
- * stage, the data, the inputs), so the design covers all of it instead of the
- * first few things that come to mind. Null when it can't be worked out; the
- * design then goes ahead from the description alone.
- */
-async function decompose(text, today) {
-  const r = await chat({ system: DECOMPOSE, messages: [{ role: 'user', content: `Today is ${today}.\n\n${text}` }], maxTokens: 3000, reasoning: 'low' }).catch(() => null);
-  const m = safeJson(r?.text);
-  if (!m || !Array.isArray(m.jobs) || !m.jobs.length) return null;
-  const s = (v, n) => String(v ?? '').slice(0, n);
-  return {
-    outcome: s(m.outcome, 200), deadline: /^\d{4}-\d{2}-\d{2}$/.test(m.deadline || '') ? m.deadline : null,
-    jobs: m.jobs.slice(0, 14).map(j => ({ job: s(j?.job, 140), stage: s(j?.stage, 12), produces: s(j?.produces, 140), when: s(j?.when, 40) })).filter(j => j.job),
-    lists: (Array.isArray(m.lists) ? m.lists : []).slice(0, 6).map(x => s(x, 140)),
-    inputs: (Array.isArray(m.inputs) ? m.inputs : []).slice(0, 6).map(x => s(x, 80)),
-  };
-}
-
 async function designApp(uid, text) {
   const brief = await briefFor(uid, text);
   const today = new Date().toLocaleDateString('en-CA');
-  const mission = await decompose(text, today);
-  const plan = mission ? `\n\nTHE SYSTEM TO BUILD (worked out from their objective). Cover every job: each becomes an agent, an agent command, a batch, a schedule or a data command. Merge related jobs into one agent so there are at most 6 agents, and keep each list's key fields:\n${JSON.stringify(mission)}` : '';
+  // GOAL COMPILER (engine/goalCompiler.js): the mission the app is built and run against.
+  const mission = await compileGoal(text, { today });
+  const plan = mission ? `\n\nTHE MISSION (compiled from their objective). Build the system that pursues it:
+- Cover every job: each becomes an agent, an agent command, a batch, a schedule or a data command. Merge related jobs into one agent so there are at most 6 agents.
+- Every metric must be measurable from your lists: a list and fields it can be counted or summed from (a date field on anything logged over time).
+- The goal is the mission's outcome and deadline; the dashboard shows progress on the metrics.
+${JSON.stringify({ outcome: mission.outcome, deadline: mission.deadline, objective: mission.objective, metrics: mission.metrics, milestones: mission.milestones.map(m => `${m.title}${m.by ? ` (by ${m.by})` : ''}`), constraints: mission.constraints, jobs: mission.jobs, lists: mission.lists, inputs: mission.inputs })}` : '';
   let last = null;
   for (const attempt of [0, 1]) {
     last = await chat({ system: SYSTEM, messages: [{ role: 'user', content: `Today is ${today}.\n\n${text}${plan}${brief}${attempt ? COMPACT : ''}` }], maxTokens: 10000, reasoning: 'low' });
@@ -583,8 +563,10 @@ export async function buildAppFromDescription(uid, prompt, { timezone } = {}) {
     collections, commands, agents,
   }, uid, { timezone, prompt: text });
   inst.basedOn = null;
-  const goal = cleanGoal(spec.goal, inst);
+  // Every app pursues something: a goal with a date, or an ongoing problem kept under control.
+  const goal = cleanGoal(spec.goal, inst) || cleanGoal(goalFromMission(mission), inst);
   if (goal) inst.goal = goal;
+  if (mission) inst.mission = { ...mission, forGoal: goal?.title || null };
   inst.data = cleanStarter(spec.starter, collections);
   inst.dashboard = cleanDashboard(spec.widgets, inst);
   if (inst.dashboard.length < 2) inst.dashboard = defaultDashboard(inst);
@@ -596,7 +578,8 @@ export async function buildAppFromDescription(uid, prompt, { timezone } = {}) {
     if (w) inst.dashboard.push({ ...w, id: `w${inst.dashboard.length + 1}` });
   }
   // An app that works on its own shows what it's doing: live runs, what waits on the user, what runs next.
-  if (!inst.dashboard.some(w => w.type === 'now') && (inst.goal || inst.agents.some(a => automationsOf(a).length))) {
+  // (A goal's mission panel shows the same thing, so goal apps don't get it twice.)
+  if (!inst.goal && !inst.dashboard.some(w => w.type === 'now') && inst.agents.some(a => automationsOf(a).length)) {
     const at = inst.dashboard.findIndex(w => w.type === 'latest');
     inst.dashboard.splice(at < 0 ? inst.dashboard.length : at + 1, 0, { id: 'now', type: 'now', title: 'What Noctus is doing', cols: 2 });
   }

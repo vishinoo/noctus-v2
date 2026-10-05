@@ -41,12 +41,50 @@ async function own(req) {
 /** The loop for the page: plan changes without their before/after rows. */
 const loopView = (inst) => {
   const l = loopOf(inst);
-  return { ...l, changes: l.changes.map(({ parts, ...c }) => c), reviewing: isReviewing(inst.instanceId) };
+  const m = inst.mission;
+  return {
+    ...l, changes: l.changes.map(({ parts, ...c }) => c), reviewing: isReviewing(inst.instanceId),
+    // What the app is for, as compiled (engine/goalCompiler.js): shown above the path.
+    mission: m ? { outcome: m.outcome, objective: m.objective, deadline: m.deadline, constraints: m.constraints, risks: m.risks, resources: m.resources } : null,
+  };
 };
 
-// Logging or editing data in a goal app gets the goal re-read.
+/**
+ * Day one: the moment an app is built, a worker starts on everything in its
+ * mission that doesn't need the user (research, plans, drafts, the first
+ * rows), so the app opens already working on the goal.
+ */
+function kickoffTask(inst) {
+  const m = inst.mission;
+  const jobs = (m?.jobs || []).filter(j => ['research', 'plan', 'build'].includes(j.stage) && !/daily|weekly/i.test(j.when)).slice(0, 5);
+  return [
+    `Kick off "${inst.goal?.title || inst.name}" for the user, who just built this app. Do now, through the app's agents and commands, the first work that doesn't need them:`,
+    ...(jobs.length ? jobs.map(j => `- ${j.job}${j.produces ? ` → ${j.produces}` : ''}`) : ['- the first research and the first plan the goal needs']),
+    'Every result goes into the app\'s lists as rows (people, places, items, dated plan rows), not only prose. Skip anything that needs their decision, a file, a connection or money; leave those for them.',
+  ].join('\n');
+}
+
+async function kickoff(instanceId) {
+  try {
+    const inst = await getAppInstance(instanceId);
+    if (!inst || !inst.agents?.length || inst.loop?.kickoffAt) return;
+    inst.loop = { ...loopOf(inst), kickoffAt: new Date().toISOString() };
+    await putAppInstance(inst);
+    await startJob(upgradeInstance(inst), { title: 'Getting started', task: kickoffTask(inst), source: 'kickoff', ops });
+  } catch (e) { console.warn('[loop] kickoff not started:', e.message); }
+}
+
+// Logging or editing data in a goal app gets the goal re-read; a new app gets its kickoff.
 export function loopTap(req, res, next) {
   const p = req.path.split('/').filter(Boolean);
+  if (req.method === 'POST' && p[0] === 'build' && p.length === 1 && process.env.KICKOFF !== 'off') {
+    const json = res.json.bind(res);
+    res.json = (body) => {
+      const id = body?.instance?.instanceId;
+      if (id && res.statusCode < 400) setImmediate(() => kickoff(id));
+      return json(body);
+    };
+  }
   const logs = (req.method === 'PUT' && p[1] === 'data') || (req.method === 'POST' && p[1] === 'commands');
   if (logs && p[0]) {
     res.on('finish', () => {

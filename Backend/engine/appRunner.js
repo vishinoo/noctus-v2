@@ -34,6 +34,7 @@ import { planCommand } from '../data/apps/dashboard.js';
 import { editData } from './dataEditor.js';
 import { needsUpgrade, upgradeInstructions, INSTRUCTIONS_VERSION, agentLists } from './agentBrief.js';
 import { creditAllowance } from '../billing/gate.js';
+import { ingestRows } from './ingest.js';
 
 // Legacy: the pre-credits free-run allowance, still reported by GET /apps/usage.
 export const FREE_RUNS_PER_MONTH = parseInt(process.env.APP_FREE_RUNS_PER_MONTH) || 50;
@@ -604,7 +605,7 @@ export function scrubInventedRanges(text, inst) {
 
 async function finishOutput(output, result, agent, inst) {
   const { body: withMemory, rows: blockRows } = extractDataBlock(scrubInventedRanges(resultText(result), inst), inst, agent);
-  const rows = eventsIntoSchedule(withMemory, inst, agent, blockRows);
+  let rows = eventsIntoSchedule(withMemory, inst, agent, blockRows);
   const { body: text, learned } = extractRemember(withMemory);
   if (learned) await rememberFacts(inst.instanceId, agent.key, learned).catch(err => console.warn('[appRunner] remember failed:', err.message));
   const done = { ...output, finishedAt: new Date().toISOString(), steps: (result.steps || []).map(s => ({ label: s.label, status: s.status, reason: s.reason, error: s.error })) };
@@ -624,6 +625,8 @@ async function finishOutput(output, result, agent, inst) {
   }
   if (done.status === 'done') {
     done.summary = summaryFrom(text);
+    // Records in a result without a data block still land in the lists (engine/ingest.js).
+    if (!rows) rows = await ingestRows(inst, agent, text).catch(() => null);
     if (rows) done.dataNote = await applyAgentRows(inst.instanceId, rows).catch(err => { console.warn('[appRunner] data update failed:', err.message); return null; });
   }
   await putAppOutput(done);

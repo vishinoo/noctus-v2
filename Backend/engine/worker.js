@@ -31,6 +31,8 @@ import { autofillRows } from '../autofill/index.js';
 import { withMeter, currentMeter, flush } from '../billing/meter.js';
 import { creditAllowance } from '../billing/gate.js';
 import { scheduleReview, reviewGoal } from './goalLoop.js';
+import { callMcpTool } from './mcp.js';
+import { quotes } from '../lib/market.js';
 
 const MAX_TASKS = 10;      // per round
 const MAX_ROUNDS = 3;      // plan, then up to two follow-ups
@@ -55,7 +57,11 @@ const TOOLS = `Tools (each task uses exactly one; "app" is the app's name, and c
 - {"tool":"add_agent","app":"…","name":"<Name>","role":"<one line>","brief":"<what it does in plain words: when it runs, what it reads, what it delivers, what happens after>","command":"<one word, optional>"}   add an autonomous worker to the app. Give it a schedule or a watch in the brief when it should run by itself.
 - {"tool":"set_goal","app":"…","title":"<the outcome>","date":"YYYY-MM-DD"|null,"measure":"<how they'll know, optional>"}
 - {"tool":"review_goal","app":"…"}   have Noctus re-assess the goal now (state, bottleneck, today's mission), changing the plan if the evidence says so.
-- {"tool":"start_job","app":"…","title":"<short>","task":"<the whole job, in full>"}   hand a long job to a background worker that keeps going after this conversation (it uses these same tools).`;
+- {"tool":"start_job","app":"…","title":"<short>","task":"<the whole job, in full>"}   hand a long job to a background worker that keeps going after this conversation (it uses these same tools).
+- {"tool":"research","query":"<a precise web search>"}   search the web now (people, firms, prices, facts); you'll see the results before the next round.
+- {"tool":"read_list","app":"…","list":"<list name>","match":{"<field>":"<value>"}|null}   read a list's rows in full (to compare, rank, total or check them before acting).
+- {"tool":"quote","symbols":["AAPL","BTC-USD"]}   live market prices (Yahoo Finance): price, day and week move, 52-week range.
+Every task also has "expect": what done looks like, checkable ("14 dated sessions in Daily Training", "a memo with 5 sourced competitors").`;
 
 const CLIENT_TOOLS = `Screen tools (only when the user asks to see or go somewhere, or to build a new app):
 - {"tool":"open","app":"…","target":"settings"|"agents"|"files"|"outputs"}
@@ -77,6 +83,9 @@ Rules:
 - Never invent numbers, files, rows or results. Never send email or post anything yourself; agents draft, the user approves.
 - To turn an agent's result (a plan, a list of leads) into rows, use edit_data ("turn the newest plan into Daily Training rows"): it reads the newest result. add_rows is only for rows you can write out in full.
 - Do what was asked, not more: don't change agents, schedules or settings the user didn't ask about. If a step fails, report it; don't reconfigure the app to work around it.
+- Order matters: research or planning that FILLS a list comes before any batch command that works through that list (outreach, applications, follow-ups); a batch on an empty list fails. Do the research now and the batch in the next round, once you've seen the rows.
+- Never write placeholder or made-up rows ("TBD", "Diagnostic placeholder", a score nobody got). Quizzes, mock exams, tests and practice are prepared FOR the user (the agent writes them); their results come only from the user.
+- Use the exact agent names and command names listed in the context.
 - Every task has a short title the user will read ("Build the 18-day plan", "Log today's session").
 - Only use apps, commands, agents and lists that exist in the context.`;
 
@@ -88,7 +97,10 @@ Return ONE JSON object and nothing else:
 {"thinking": "<one short sentence on where things stand>",
  "done": true | false,
  "tasks": [ <only if not done: the next steps, same format as before, up to 4> ],
- "reply": "<if done: what you did, for the user, in two to four short sentences. Name real results (titles, numbers that appear above). If something failed, say so plainly and what would fix it.>"}
+ "verdicts": [{"step": <step number>, "verdict": "verified" | "failed" | "blocked", "evidence": "<what in its result shows it, or what's missing; for blocked: what it needs from the user>"}],
+ "reply": "<if done: what you did, for the user, in two to four short sentences. Name real results (titles, numbers that appear above). Say what's verified, and what's blocked on them. If something failed, say so plainly and what would fix it.>"}
+A step whose result is empty, says it found nothing, or only restates the request is "failed", never verified.
+Verify every step marked [done] in this round against its "expect": "verified" only when its result shows it; "failed" when the result doesn't do what was expected (wrong, empty, generic); "blocked" when it can't be done without something from the user (a connection, a file, a decision).
 Finish (done: true) once everything asked for is done or can't be. A step that failed for a reason you can't fix (an agent error, a missing connection) is reported, not retried another way, and never "fixed" by changing agents or settings the user didn't ask about. Add steps only for what's still missing, or to act on a result (e.g. turn an analysis into the plan they asked for). Never repeat a step that worked.`;
 
 function appBrief(inst, full) {
@@ -138,15 +150,36 @@ async function loadApp(env, instanceId) {
 function resolveAppId(env, name) {
   if (!name) return env.instanceId || (env.apps.length === 1 ? env.apps[0].instanceId : null);
   const n = norm(name);
+  // Two apps can share a name: the one the user is in always wins.
+  const here = env.instanceId && env.apps.find(a => a.instanceId === env.instanceId);
+  if (here && (norm(here.name) === n || norm(here.name).includes(n) || n.includes(norm(here.name)))) return here.instanceId;
   const hit = env.apps.find(a => norm(a.name) === n) || env.apps.find(a => norm(a.name).includes(n) || n.includes(norm(a.name)));
   return hit?.instanceId || null;
 }
 
+const words = (s) => String(s || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2 && !['the', 'and', 'agent'].includes(w));
 function findAgent(inst, ref) {
   const r = norm(ref);
-  return inst.agents.find(a => norm(a.key) === r || norm(a.name) === r)
-    || inst.agents.find(a => r && (norm(a.name).includes(r) || r.includes(norm(a.name))))
-    || (inst.agents.length === 1 ? inst.agents[0] : null);
+  const exact = inst.agents.find(a => norm(a.key) === r || norm(a.name) === r)
+    || inst.agents.find(a => r && (norm(a.name).includes(r) || r.includes(norm(a.name))));
+  if (exact) return exact;
+  // "Route Architect" for "Corridor & Route Architect": the agent sharing the most words with the reference.
+  const want = words(ref);
+  const scored = inst.agents.map(a => ({ a, n: words(`${a.name} ${a.key} ${a.role}`).filter(w => want.includes(w)).length })).sort((x, y) => y.n - x.n);
+  return scored[0]?.n > 0 && scored[0].n > (scored[1]?.n || 0) ? scored[0].a : inst.agents.length === 1 ? inst.agents[0] : null;
+}
+const agentList = (inst) => inst.agents.map(a => a.name).join(', ') || 'none';
+
+/** A command as the planner wrote it, matched to one the app has ("/scout corridors" → "/scout-corridors"). */
+function fixCommand(inst, text) {
+  const raw = String(text || '').trim();
+  const [head, ...rest] = raw.split(/\s+/);
+  const name = `/${head.replace(/^\//, '').toLowerCase()}`;
+  if (inst.commands.some(c => c.name === name)) return raw.startsWith('/') ? raw : `/${raw}`;
+  const joined = inst.commands.find(c => rest.length && c.name === `${name}-${rest[0].toLowerCase()}`);
+  if (joined) return [joined.name, ...rest.slice(1)].join(' ');
+  const close = inst.commands.find(c => norm(c.name) === norm(name)) || inst.commands.find(c => norm(c.name).startsWith(norm(name)) || norm(name).startsWith(norm(c.name)));
+  return close ? [close.name, ...rest].join(' ') : null;
 }
 
 function findList(inst, ref) {
@@ -184,6 +217,21 @@ async function doTask(env, t) {
     return { ok: true, client: action, note: tool === 'build_app' ? 'Opening the builder' : 'Opening it', result: 'Done on screen.' };
   }
   if (tool === 'start_job' && !env.allowJobs) return { ok: false, note: 'A background job can’t start another one.' };
+  if (tool === 'research') {
+    const q = String(t.query || '').trim().slice(0, 300);
+    if (!q) return { ok: false, note: 'Nothing to search for.' };
+    const r = await callMcpTool(null, 'web_search', { query: q, count: 8 }).catch(e => ({ error: e.message, results: [] }));
+    const hits = r?.results || [];
+    if (!hits.length) return { ok: false, note: r?.error ? 'Web search isn’t available right now.' : 'No results.' };
+    return { ok: true, note: `${hits.length} results for “${clip(q, 60)}”`, result: hits.map((h, i) => `${i + 1}. ${h.title} (${h.url})\n   ${clip(h.snippet, 260)}`).join('\n') };
+  }
+  if (tool === 'quote') {
+    const syms = (Array.isArray(t.symbols) ? t.symbols : String(t.symbols || '').split(/[\s,]+/)).filter(Boolean).slice(0, 20);
+    const q = await quotes(syms).catch(() => ({}));
+    const got = Object.values(q);
+    if (!got.length) return { ok: false, note: 'No prices found for those symbols.' };
+    return { ok: true, note: got.map(x => `${x.symbol} ${x.price}${x.dayPct !== null ? ` (${x.dayPct > 0 ? '+' : ''}${x.dayPct}%)` : ''}`).join(' · ').slice(0, 160), result: JSON.stringify(got) };
+  }
 
   const instanceId = resolveAppId(env, t.app);
   if (!instanceId) return { ok: false, note: t.app ? `There’s no app called “${t.app}”.` : 'Open an app first, or say which app.' };
@@ -191,15 +239,15 @@ async function doTask(env, t) {
 
   switch (tool) {
     case 'run_command': {
-      const cmd = String(t.command || '').trim();
-      if (!inst.commands.some(c => cmd.toLowerCase().split(/\s/)[0] === c.name)) return { ok: false, note: `${inst.name} has no ${cmd.split(/\s/)[0]} command.` };
+      const cmd = fixCommand(inst, t.command);
+      if (!cmd) return { ok: false, note: `${inst.name} has no ${String(t.command || '').split(/\s/)[0]} command.`, result: `No such command. ${inst.name}'s commands: ${inst.commands.map(c => c.name).join(', ')}.` };
       const r = await runCommand(inst, cmd, env.source);
       const o = r.output?.agentKey ? await waitFor(r.output, env.uid, env.agentWait) : r.output;
       return { ok: o?.status !== 'failed', instanceId, outputId: o?.outputId, note: o?.status === 'failed' ? clip(o.error || 'The agent failed.', 160) : r.note || (o?.agentKey ? clip(o.title, 80) : 'Done'), result: r.note || describeOutput(o) };
     }
     case 'run_agent': {
       const a = findAgent(inst, t.agent);
-      if (!a) return { ok: false, note: `No agent called “${t.agent}” in ${inst.name}.` };
+      if (!a) return { ok: false, note: `No agent called “${t.agent}” in ${inst.name}.`, result: `No agent by that name. ${inst.name}'s agents: ${agentList(inst)}. Use one of these names exactly.` };
       const out = await runAgent(inst, a.key, { request: String(t.request || `Run ${a.name}`).slice(0, 2000), source: env.source, outputType: a.name });
       const o = await waitFor(out, env.uid, env.agentWait);
       return { ok: o?.status !== 'failed', instanceId, outputId: o?.outputId, note: o?.status === 'running' ? `${a.name} is still working` : o?.status === 'failed' ? clip(o.error || `${a.name} failed.`, 160) : clip(o?.title || a.name, 80), result: describeOutput(o) };
@@ -219,6 +267,13 @@ async function doTask(env, t) {
       await autofillRows(col, inst.data[key]).catch(() => 0);
       inst = await putAppInstance(inst);
       return { ok: true, instanceId, note: `Added ${rows.length} to ${col.label}`, result: `Added ${rows.length} row(s) to ${col.label}: ${JSON.stringify(inst.data[key].slice(-rows.length)).slice(0, 600)}` };
+    }
+    case 'read_list': {
+      const key = findList(inst, t.list);
+      if (!key) return { ok: false, note: `No list called “${t.list}” in ${inst.name}.` };
+      let rows = (inst.data?.[key] || []).filter(r => !r.__sample);
+      if (t.match && typeof t.match === 'object') rows = rows.filter(r => Object.entries(t.match).every(([f, v]) => String(r[f] ?? '').toLowerCase() === String(v).toLowerCase()));
+      return { ok: true, instanceId: null, note: `Read ${rows.length} from ${inst.collections[key].label}`, result: `${inst.collections[key].label} (${rows.length} rows):\n${JSON.stringify(rows.slice(-60)).slice(0, 6000)}` };
     }
     case 'edit_data': {
       // A worker adds to the user's record; it never wipes what they logged.
@@ -328,15 +383,23 @@ export async function planAndRun(env, task, onEvent = () => {}) {
     }
     if (env.cancelled?.()) { reply = 'Stopped.'; break; }
     // Check: done, or what's still missing.
-    const done = all.map((t, i) => `${i + 1}. [${t.status}] ${t.title} (${t.tool}${t.app ? ` in ${t.app}` : ''})\n   → ${clip(t.result, 1500)}`).join('\n');
+    const done = all.map((t, i) => `${i + 1}. [${t.status}] ${t.title} (${t.tool}${t.app ? ` in ${t.app}` : ''})${t.expect ? `\n   expected: ${clip(t.expect, 200)}` : ''}\n   → ${clip(t.result, 1500)}`).join('\n');
     const chk = await chat({ system: CHECK_SYSTEM(env.client), messages: [{ role: 'user', content: `${ask}\n\nSteps so far:\n${done}${round === MAX_ROUNDS - 1 ? '\n\nThis is the last round: finish now (done: true).' : ''}` }], maxTokens: 2500, reasoning: 'low' });
     const c = jsonOf(chk.text);
     if (c?.thinking) onEvent({ type: 'thinking', text: clip(c.thinking, 300) });
+    // VERIFY: each step that ran is checked against what it was meant to achieve.
+    for (const v of Array.isArray(c?.verdicts) ? c.verdicts : []) {
+      const i = Number(v?.step) - 1, t = all[i];
+      if (!t || i < base || !['verified', 'failed', 'blocked'].includes(v.verdict)) continue;
+      if (t.status === 'failed' && v.verdict === 'verified') continue;   // a step that errored can't be verified
+      t.status = v.verdict; t.evidence = clip(v.evidence, 240);
+      onEvent({ type: 'task', i, status: t.status, evidence: t.evidence });
+    }
     next = c && !c.done && round < MAX_ROUNDS - 1 ? cleanTasks(c.tasks).slice(0, 4) : [];
     reply = c?.reply ? String(c.reply) : '';
   }
   if (!reply) {
-    const ok = all.filter(t => t.status === 'done'), bad = all.filter(t => t.status === 'failed');
+    const ok = all.filter(t => t.status === 'done' || t.status === 'verified'), bad = all.filter(t => t.status === 'failed' || t.status === 'blocked');
     reply = [ok.length ? `Done: ${ok.map(t => t.note || t.title).join('; ')}.` : '', bad.length ? `Didn’t work: ${bad.map(t => `${t.title} (${t.note})`).join('; ')}.` : ''].filter(Boolean).join(' ') || 'Done.';
   }
   onEvent({ type: 'reply', text: clip(reply, 1200) });
@@ -392,14 +455,14 @@ export async function startJob(inst, { title, task, source = 'job', ops }) {
   const onEvent = (e) => {
     if (e.type === 'thinking') job.thinking = [...job.thinking, e.text].slice(-6);
     else if (e.type === 'plan') job.steps = e.tasks.map((t, i) => ({ ...(job.steps[i] || {}), title: t.title, status: job.steps[i]?.status || t.status }));
-    else if (e.type === 'task' && job.steps[e.i]) Object.assign(job.steps[e.i], { status: e.status, ...(e.note ? { note: e.note } : {}), ...(e.outputId ? { outputId: e.outputId } : {}) });
+    else if (e.type === 'task' && job.steps[e.i]) Object.assign(job.steps[e.i], { status: e.status, ...(e.note ? { note: e.note } : {}), ...(e.evidence ? { evidence: e.evidence } : {}), ...(e.outputId ? { outputId: e.outputId } : {}) });
     else if (e.type === 'reply') job.reply = e.text;
   };
   // Charged to the user like anything else they run (Backend/billing/meter.js).
   withMeter({ uid: inst.uid, action: 'run', app: inst.instanceId }, async () => {
     try {
       await planAndRun(env, text, onEvent);
-      const ok = job.steps.filter(s => s.status === 'done').length, bad = job.steps.filter(s => s.status === 'failed').length;
+      const ok = job.steps.filter(s => ['done', 'verified'].includes(s.status)).length, bad = job.steps.filter(s => ['failed', 'blocked'].includes(s.status)).length;
       job.status = job.cancelled ? 'cancelled' : !bad ? 'done' : ok ? 'partial' : 'failed';
     } catch (e) {
       job.status = 'failed';
