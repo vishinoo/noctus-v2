@@ -114,7 +114,7 @@ async function ownInstance(req) {
  * Apps added before a feature existed get it on read: record links on
  * built-in upload categories (a lecture belongs to a course).
  */
-function upgradeInstance(inst) {
+export function upgradeInstance(inst) {
   ensureDataCommands(inst);   // every list can be added to from "/"
   const links = LINKS[inst.appId] || LINKS[inst.basedOn?.id];
   if (links && !inst.linksUpgraded) {
@@ -178,7 +178,7 @@ async function findApp(appId, uid) {
 }
 
 /** What the app page needs: the instance, its integrations' real state, outputs. */
-async function instanceView(inst) {
+export async function instanceView(inst) {
   const [bindings, outputs] = await Promise.all([
     getConnectedBindings(inst.uid).catch(() => []),
     listAppOutputs(inst, 60),
@@ -672,7 +672,7 @@ appRoutes.put('/:id/uploads', verifyToken, wrap(async (req, res) => {
 // ── Agents ────────────────────────────────────────────────────────────────────
 
 /** Add an agent (from Settings or Indy). Mutates `inst`; returns the agent. */
-function createAgent(inst, body = {}) {
+export function createAgent(inst, body = {}) {
   if (inst.agents.length >= 8) throw badRequest('An app can have up to 8 agents.');
   const name = String(body.name || '').trim().slice(0, 40);
   const instructions = String(body.instructions || '').trim().slice(0, 4000);
@@ -828,7 +828,7 @@ appRoutes.patch('/:id/agents/:key', verifyToken, wrap(async (req, res) => {
 }));
 
 /** Apply a compiled brief to an agent (Settings, Indy, a new agent). */
-function applyBrief(inst, key, c) {
+export function applyBrief(inst, key, c) {
   return applyAgentPatch(inst, key, { ...c.patch, refs: c.refs, facts: c.facts, brief: c.brief, after: c.after, rebuild: true });
 }
 

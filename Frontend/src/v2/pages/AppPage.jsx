@@ -434,7 +434,8 @@ export default function AppPage() {
       if (a.type === 'run_command') run(a.command, 'indy');
       if (a.type === 'view' && a.view?.instance?.instanceId === id) { setView(a.view); if (!a.keepMode) closeSettings(); }
       if (a.type === 'open') {
-        if (a.target === 'outputs') { closeSettings(); if (outputs[0]) setDrawer(outputs[0].outputId); }
+        if (a.target === 'output' && a.outputId) { closeSettings(); setDrawer(a.outputId); }
+        else if (a.target === 'outputs') { closeSettings(); if (outputs[0]) setDrawer(outputs[0].outputId); }
         else { setMode('settings'); setSec(['files', 'integrations', 'commands', 'sharing'].includes(a.target) ? a.target : 'agents'); if (a.agent) setFocusAgent(a.agent); }
       }
     };

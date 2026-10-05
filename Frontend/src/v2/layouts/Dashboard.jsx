@@ -18,6 +18,7 @@ import { sendToApp } from '../lib/v2store.js';
 import { FieldInput, useFieldSpecs, toStored, initialValue } from '../lib/fields.jsx';
 import { LAYOUTS, Panel, Kpis, CmdBtn, Empty, Board } from './index.jsx';
 import { trackWidget } from '../lib/track.js';
+import MissionPanel from '../components/MissionPanel.jsx';
 
 // ── values ────────────────────────────────────────────────────────────────────
 
@@ -453,6 +454,7 @@ function GoalW({ w, inst, outputs, run, onOpen }) {
     ? `Build my full plan from today (${today}) to ${g.title} on ${g.date}: ${weeks > 1 ? `${weeks - week + 1} weeks, phased, ` : ''}with dated sessions I can add to my calendar.`
     : `Plan what to do next for ${g.title}.`);
   return (
+    <div className="goal-wrap">
     <div className="goal-w">
       <div className="gcount">
         {left === null ? <b><Icon name="target" /></b> : left > 0 ? <><b>{left > 21 ? Math.round(left / 7) : left}</b><span>{left > 21 ? 'weeks to go' : left === 1 ? 'day to go' : 'days to go'}</span></> : left === 0 ? <><b>Today</b><span>is the day</span></> : <><b>Done</b><span>{-left} days ago</span></>}
@@ -471,6 +473,9 @@ function GoalW({ w, inst, outputs, run, onOpen }) {
         {plan && <button className="btn g sm" onClick={() => onOpen?.(plan.outputId)}>Latest plan</button>}
         <button className="btn g icon sm" onClick={() => setEditing(true)} aria-label="Change goal" title="Change goal"><Icon name="pen" /></button>
       </div>
+    </div>
+    {/* The goal loop: state, bottleneck, today's mission, what Noctus is doing (components/MissionPanel.jsx). */}
+    <MissionPanel inst={inst} run={run} onOpen={onOpen} />
     </div>
   );
 }

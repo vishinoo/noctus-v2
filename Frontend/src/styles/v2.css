@@ -1388,3 +1388,95 @@
 /* What Noctus is doing (Dashboard NowW). */
 .v2 .pb.now .nowh { margin: 10px 0 2px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--v-dim); }
 .v2 .pb.now .nowh:first-child { margin-top: 0; }
+
+/* ── The goal loop: the mission panel under a goal's countdown (components/MissionPanel.jsx) ── */
+.v2 .goal-wrap { height: 100%; border-radius: 16px; display: flex; flex-direction: column;
+  border: 1px solid color-mix(in srgb, var(--app-accent, #5b8aff) 35%, var(--n-glass-line));
+  background: linear-gradient(160deg, color-mix(in srgb, var(--app-accent, #5b8aff) 13%, transparent), transparent 45%), var(--v-solid); }
+.v2 .goal-wrap > .goal-w { border: 0; background: none; height: auto; }
+.v2 .mission { padding: 0 20px 16px; display: flex; flex-direction: column; gap: 12px; }
+.v2 .mission.loading, .v2 .mission.empty { flex-direction: row; align-items: center; gap: 10px; font-size: 12.5px; color: var(--v-sub); padding-bottom: 18px; }
+.v2 .mission h5 { margin: 0 0 8px; font-size: 10.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--v-dim); display: flex; align-items: center; gap: 8px; }
+.v2 .mission h5.sp { margin-top: 14px; }
+.v2 .mission p { margin: 6px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--v-sub); }
+.v2 .ml-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+.v2 .ml-sec { padding: 14px; border-radius: 12px; background: var(--v-faint); min-width: 0; }
+.v2 .ml-sec .as { margin-bottom: 10px; }
+.v2 .ml-sec .as:last-child { margin-bottom: 0; }
+.v2 .ml-sec .al { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 600; color: var(--n-text); }
+.v2 .ml-sec .al b { font-variant-numeric: tabular-nums; }
+.v2 .ml-sec .ab { height: 5px; border-radius: 99px; background: var(--v-faint); margin-top: 5px; overflow: hidden; }
+.v2 .ml-sec .ab i { display: block; height: 100%; border-radius: 99px; background: var(--app-accent, #5b8aff); transition: width .4s ease; }
+.v2 .ml-sec .an { font-size: 11px; color: var(--v-dim); margin-top: 3px; line-height: 1.4; }
+.v2 .ml-sec .bt { font-size: 14px; font-weight: 700; color: var(--n-text); }
+.v2 .ml-sec.today { background: color-mix(in srgb, var(--app-accent, #5b8aff) 12%, var(--v-faint)); border: 1px solid color-mix(in srgb, var(--app-accent, #5b8aff) 30%, transparent); }
+.v2 .ml-sec.today .dur { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 600; color: var(--v-sub); }
+.v2 .ml-sec.today .nt { font-size: 15.5px; font-weight: 800; letter-spacing: -.01em; color: var(--n-text); line-height: 1.3; }
+.v2 .ml-sec.today ol { margin: 10px 0 0; padding-left: 18px; font-size: 12.5px; line-height: 1.6; color: var(--n-text); }
+.v2 .ml-sec.today .na { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.v2 .ml-sec.doing .ap { margin-left: auto; display: flex; align-items: center; gap: 5px; text-transform: none; letter-spacing: 0; font-weight: 600; color: var(--v-sub); cursor: pointer; }
+.v2 .ml-sec .au { display: flex; gap: 7px; align-items: flex-start; font-size: 12px; line-height: 1.45; color: var(--v-sub); margin-top: 6px; }
+.v2 .ml-sec .au svg { flex-shrink: 0; margin-top: 2px; color: var(--v-dim); }
+.v2 .ml-job { border-radius: 9px; background: var(--v-faint); margin-bottom: 6px; }
+.v2 .ml-job .jh { width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 0; background: none; cursor: pointer; color: var(--n-text); font-size: 12.5px; font-weight: 600; text-align: left; }
+.v2 .ml-job .jt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2 .ml-job .jm { font-size: 11px; color: var(--v-dim); font-weight: 500; white-space: nowrap; }
+.v2 .ml-job .jb { padding: 0 10px 10px 32px; display: flex; flex-direction: column; gap: 5px; align-items: flex-start; }
+.v2 .ml-job .jth { display: flex; gap: 6px; font-size: 11.5px; font-style: italic; color: var(--v-dim); }
+.v2 .ml-job .js { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--v-sub); }
+.v2 .ml-job .js.clk { cursor: pointer; } .v2 .ml-job .js.clk:hover { color: var(--n-text); }
+.v2 .ml-job .js .spin { width: 10px; height: 10px; }
+.v2 .ml-job .jn { color: var(--v-dim); }
+.v2 .ml-job .jr { font-size: 12px; line-height: 1.5; color: var(--n-text); }
+.v2 .ml-job .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--v-dim); flex-shrink: 0; }
+.v2 .ml-job .dot.done { background: #3fc47a; } .v2 .ml-job .dot.failed { background: #ef6a6a; }
+.v2 .ti { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; flex-shrink: 0; }
+.v2 .ti.ok { background: rgba(34,197,94,.18); color: #3fc47a; }
+.v2 .ti.bad { background: rgba(239,68,68,.16); color: #ef6a6a; }
+.v2 .ti.wait { border: 1.5px dashed var(--v-dim); }
+.v2 .ml-change { padding: 14px 16px; border-radius: 12px; border: 1px solid rgba(229,161,58,.45); background: rgba(229,161,58,.08); }
+.v2 .ml-change .ch { display: flex; align-items: center; gap: 6px; font-size: 10.5px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: #e5a13a; }
+.v2 .ml-change .ch .when { margin-left: auto; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--v-dim); }
+.v2 .ml-change .ct { font-size: 15px; font-weight: 800; color: var(--n-text); margin-top: 6px; }
+.v2 .ml-change .cw { font-size: 12.5px; color: var(--v-sub); margin-top: 4px; line-height: 1.5; }
+.v2 .ml-change .cs { font-size: 12px; color: var(--v-dim); margin-top: 4px; }
+.v2 .ml-change .ca { display: flex; gap: 8px; margin-top: 10px; }
+.v2 .ml-ask { display: flex; gap: 12px; padding: 14px 16px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--app-accent, #5b8aff) 40%, transparent); background: var(--v-faint); }
+.v2 .ml-ask .mi { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0; color: var(--app-accent, #5b8aff); background: color-mix(in srgb, var(--app-accent, #5b8aff) 16%, transparent); }
+.v2 .ml-ask .mk { font-size: 10.5px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--v-dim); }
+.v2 .ml-ask .mt { font-size: 14px; font-weight: 700; color: var(--n-text); margin-top: 3px; }
+.v2 .ml-ask .mw { font-size: 12px; color: var(--v-sub); margin-top: 3px; }
+.v2 .ml-ask .mrow { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.v2 .ml-ask .mrow .field { flex: 0 1 160px; }
+.v2 .ml-foot { display: flex; align-items: center; gap: 10px; font-size: 11.5px; }
+.v2 .ml-foot .grow { flex: 1; }
+.v2 .ml-foot .linkbtn { margin: 0; }
+.v2 .ml-foot .spin { width: 10px; height: 10px; display: inline-block; vertical-align: -1px; }
+.v2 .ml-ev { margin: 0; padding: 10px 14px 10px 30px; border-radius: 10px; background: var(--v-faint); font-size: 12px; line-height: 1.6; color: var(--v-sub); }
+.v2 .ml-ev .src { color: var(--v-dim); }
+
+/* ── Indy at work: thinking, and a live task list (components/Indy.jsx) ── */
+.v2-indy .msg.run { align-self: stretch; max-width: none; padding: 0; background: none; display: flex; flex-direction: column; gap: 6px; white-space: normal; }
+.v2-indy .think { display: flex; align-items: flex-start; gap: 7px; width: 100%; padding: 0 2px; border: 0; background: none; text-align: left; font: inherit; font-size: 12px; font-style: italic; line-height: 1.5; color: var(--v-dim); cursor: pointer; }
+.v2-indy .think svg { flex-shrink: 0; margin-top: 3px; }
+.v2-indy .think .tt { flex: 1; }
+.v2-indy .think .spin { width: 11px; height: 11px; margin-top: 3px; }
+.v2-indy .tasks { border: 1px solid var(--n-glass-line); border-radius: 12px; padding: 8px; display: flex; flex-direction: column; gap: 2px; }
+.v2-indy .tasks .th { font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--v-dim); padding: 2px 6px 6px; }
+.v2-indy .task { display: flex; align-items: flex-start; gap: 9px; padding: 6px; border-radius: 8px; }
+.v2-indy .task > .spin, .v2-indy .task > .ti { margin-top: 1px; width: 15px; height: 15px; }
+.v2-indy .task.clk { cursor: pointer; } .v2-indy .task.clk:hover { background: var(--v-faint); }
+.v2-indy .task .grow { flex: 1; min-width: 0; }
+.v2-indy .task .tl { font-size: 12.5px; font-weight: 600; color: var(--n-text); }
+.v2-indy .task.pending .tl { color: var(--v-dim); font-weight: 500; }
+.v2-indy .task .tn { font-size: 11.5px; color: var(--v-sub); margin-top: 1px; line-height: 1.4; }
+.v2-indy .task.failed .tn { color: #ef6a6a; }
+.v2-indy .task .go { color: var(--v-dim); margin-top: 2px; }
+.v2-indy .msg.queued { opacity: .6; position: relative; padding-right: 26px; }
+.v2-indy .msg.queued .qn { font-size: 10.5px; opacity: .8; margin-top: 2px; }
+.v2-indy .msg.queued .qx { position: absolute; top: 6px; right: 6px; border: 0; background: none; color: inherit; cursor: pointer; padding: 2px; }
+.v2 .ti.part { background: rgba(229,161,58,.16); color: #e5a13a; }
+.v2 .ml-sec.doing { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); column-gap: 16px; align-content: start; }
+.v2 .ml-sec.doing > h5, .v2 .ml-sec.doing > .dim { grid-column: 1 / -1; }
+.v2 .ml-sec .al { gap: 10px; }
+.v2 .ml-sec .al span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

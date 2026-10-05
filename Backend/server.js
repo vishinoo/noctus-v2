@@ -28,6 +28,7 @@ import { waitlistRoutes } from './routes/waitlist.js';
 import { appRoutes } from './routes/apps.js';
 import { pageRoutes } from './routes/pages.js';
 import { startAppScheduler } from './engine/appScheduler.js';
+import { loopTap, loopRoutes, startLoops } from './routes/loop.js';
 import { learningTap, startLearning } from './learning/index.js';
 import { learningRoutes } from './routes/learning.js';
 import { peopleRoutes } from './routes/people.js';
@@ -134,6 +135,9 @@ app.use('/api/apps', undoRoutes);
 app.use('/api/apps', autofillTap);
 app.use('/api/apps', autofillRoutes);
 app.use('/api/capture', captureRoutes);
+// The goal loop, background workers and Indy's live runs (routes/loop.js).
+app.use('/api/apps', loopTap);
+app.use('/api/apps', loopRoutes);
 app.use('/api/apps', appRoutes);
 app.use('/api/learning', learningRoutes);
 app.use('/api/people', peopleRoutes);
@@ -237,6 +241,7 @@ server.listen(PORT, () => {
 
   startCronTriggers();
   startAppScheduler();
+  startLoops();
   startLearning();
   startWeeklyBillingCron();
 });
