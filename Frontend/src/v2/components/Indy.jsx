@@ -41,7 +41,8 @@ const NAV = { explore: '/explore', home: '/home', apps: '/apps', billing: '/sett
 
 function TaskIcon({ status }) {
   if (status === 'running') return <span className="spin" />;
-  if (status === 'done') return <span className="ti ok"><Icon name="check" size={11} /></span>;
+  if (status === 'done' || status === 'verified') return <span className="ti ok"><Icon name="check" size={11} /></span>;
+  if (status === 'blocked') return <span className="ti part"><Icon name="alert" size={11} /></span>;
   if (status === 'failed') return <span className="ti bad"><Icon name="x" size={11} /></span>;
   return <span className="ti wait" />;
 }
@@ -49,7 +50,7 @@ function TaskIcon({ status }) {
 /** One run: Indy's thinking and its task list, live. */
 function Run({ m, onOpenOutput }) {
   const [showThinking, setShowThinking] = useState(false);
-  const done = m.tasks.filter(t => t.status === 'done').length;
+  const done = m.tasks.filter(t => t.status === 'done' || t.status === 'verified').length;
   const latest = m.thinking.at(-1);
   return (
     <div className="msg run">
@@ -68,8 +69,8 @@ function Run({ m, onOpenOutput }) {
             <div key={i} className={`task ${t.status}${t.outputId ? ' clk' : ''}`} onClick={t.outputId ? () => onOpenOutput(t) : undefined}>
               <TaskIcon status={t.status} />
               <div className="grow">
-                <div className="tl">{t.title}</div>
-                {t.note && t.status !== 'running' && <div className="tn">{t.note}</div>}
+                <div className="tl">{t.title}{t.status === 'verified' && <span className="vf">Verified</span>}{t.status === 'blocked' && <span className="vf bl">Needs you</span>}</div>
+                {(t.evidence || t.note) && t.status !== 'running' && <div className="tn">{t.status === 'verified' || t.status === 'blocked' || t.status === 'failed' ? t.evidence || t.note : t.note}</div>}
               </div>
               {t.outputId && <Icon name="chev" size={12} className="go" />}
             </div>
@@ -120,7 +121,7 @@ export default function Indy() {
     if (e.type === 'thinking') patchRun(id, m => ({ ...m, thinking: [...m.thinking, e.text] }));
     else if (e.type === 'plan') patchRun(id, m => ({ ...m, tasks: e.tasks.map((t, i) => ({ ...(m.tasks[i] || {}), title: t.title, status: m.tasks[i]?.status || t.status })) }));
     else if (e.type === 'task') {
-      patchRun(id, m => ({ ...m, started: true, tasks: m.tasks.map((t, i) => (i === e.i ? { ...t, status: e.status, note: e.note || t.note, outputId: e.outputId || t.outputId, instanceId: e.instanceId || t.instanceId } : t)) }));
+      patchRun(id, m => ({ ...m, started: true, tasks: m.tasks.map((t, i) => (i === e.i ? { ...t, status: e.status, note: e.note || t.note, evidence: e.evidence || t.evidence, outputId: e.outputId || t.outputId, instanceId: e.instanceId || t.instanceId } : t)) }));
     } else if (e.type === 'view') {
       // The open app redraws as each step changes it.
       if (e.instanceId === useV2.getState().current?.instanceId) sendToApp({ type: 'view', view: e.view, keepMode: true });

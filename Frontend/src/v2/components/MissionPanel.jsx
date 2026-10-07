@@ -23,7 +23,7 @@ const TRAJ = {
   on_track: ['On track', 'gr'], at_risk: ['At risk', 'am'], off_track: ['Off track', 'rd'], unknown: ['Not enough data yet', 'h0'],
 };
 
-function Ask({ a, id, onDone }) {
+function Ask({ a, id, onDone, more = 0 }) {
   const [v, setV] = useState('');
   const [busy, setBusy] = useState(false);
   const send = async (body) => {
@@ -34,24 +34,21 @@ function Ask({ a, id, onDone }) {
   };
   return (
     <form className="ml-ask" onSubmit={e => { e.preventDefault(); if (v.trim()) send({ value: v.trim() }); }}>
-      <span className="mi"><Icon name="target" /></span>
+      <span className="mi"><Icon name="target" size={15} /></span>
       <div className="grow">
-        <div className="mk">I need one measurement from you</div>
-        <div className="mt">{a.prompt}</div>
-        {a.why && <div className="mw">Why I’m asking: {a.why}</div>}
-        <div className="mrow">
-          <input className="field" value={v} onChange={e => setV(e.target.value)} placeholder="Result" aria-label={a.prompt} />
-          <button className="btn acc sm" disabled={busy || !v.trim()}>Save</button>
-          <button type="button" className="btn g sm" disabled={busy} onClick={() => send({ dismiss: true })}>Skip</button>
-        </div>
+        <div className="mt"><span className="mk">Noctus needs</span>{a.prompt}{more > 0 && <span className="mo"> · {more} more after this</span>}</div>
+        {a.why && <div className="mw">{a.why}</div>}
       </div>
+      <input className="field" value={v} onChange={e => setV(e.target.value)} placeholder="Result" aria-label={a.prompt} />
+      <button className="btn acc sm" disabled={busy || !v.trim()}>Save</button>
+      <button type="button" className="btn g sm" disabled={busy} onClick={() => send({ dismiss: true })}>Skip</button>
     </form>
   );
 }
 
 function Job({ j, id, onChange, onOpen }) {
   const [open, setOpen] = useState(j.status === 'running');
-  const done = j.steps.filter(s => s.status === 'done').length;
+  const done = j.steps.filter(s => s.status === 'done' || s.status === 'verified').length;
   return (
     <div className={`ml-job ${j.status}`}>
       <button className="jh" onClick={() => setOpen(o => !o)} aria-expanded={open}>
@@ -65,7 +62,7 @@ function Job({ j, id, onChange, onOpen }) {
           {j.steps.map((s, i) => (
             <div key={i} className={`js ${s.status}${s.outputId ? ' clk' : ''}`} onClick={s.outputId ? () => onOpen?.(s.outputId) : undefined}>
               {s.status === 'running' ? <span className="spin" /> : <span className={`dot ${s.status}`} />}
-              <span className="grow">{s.title}{s.note && s.status !== 'running' ? <span className="jn"> · {s.note}</span> : null}</span>
+              <span className="grow">{s.title}{s.status === 'verified' && <span className="vf">Verified</span>}{s.status === 'blocked' && <span className="vf bl">Needs you</span>}{(s.evidence || s.note) && s.status !== 'running' ? <span className="jn"> · {s.evidence || s.note}</span> : null}</span>
             </div>
           ))}
           {j.reply && j.status !== 'running' && <div className="jr">{j.reply}</div>}
@@ -143,8 +140,14 @@ export default function MissionPanel({ inst, run, onOpen }) {
     );
   }
 
+  const metrics = (s.metrics || []).filter(m => m.label);
+  const path = s.milestones || [];
+  const m = loop.mission;
+  const fmtNum = (v, unit) => (v === null || v === undefined ? '—' : `${unit === '$' ? '$' : ''}${Number(v).toLocaleString(undefined, { maximumFractionDigits: 1 })}${unit && unit !== '$' ? ` ${unit}` : ''}`);
+
   return (
     <div className="mission">
+      {m?.objective && <div className="ml-obj"><Icon name="target" size={13} /><span>{m.objective}</span></div>}
       {change && (
         <div className="ml-change">
           <div className="ch"><Icon name="bolt" size={13} />Noctus changed your plan<span className="when">{timeAgo(change.at)}</span></div>
@@ -157,19 +160,48 @@ export default function MissionPanel({ inst, run, onOpen }) {
           </div>
         </div>
       )}
-      {asks.map(a => <Ask key={a.id} a={a} id={id} onDone={(r) => { setLoop(r.loop); applyView(r.view); }} />)}
+      {/* One measurement at a time: the next shows once this one is answered or skipped. */}
+      {asks[0] && <Ask key={asks[0].id} a={asks[0]} id={id} more={asks.length - 1} onDone={(r) => { setLoop(r.loop); applyView(r.view); }} />}
+
+      {/* The path: how the goal gets reached, and where it stands. */}
+      {path.length > 0 && (
+        <section className="ml-path" aria-label="Path to the goal">
+          {path.map((p, i) => (
+            <div key={p.id} className={`ms ${p.status}`} title={[p.done_when && `Done when: ${p.done_when}`, p.note].filter(Boolean).join('\n')}>
+              <div className="mk"><span className="n">{p.status === 'done' ? <Icon name="check" size={11} /> : p.status === 'blocked' ? '!' : i + 1}</span>{i < path.length - 1 && <i />}</div>
+              <div className="mt">{p.title}</div>
+              <div className="mm">{p.status === 'done' ? 'Done' : p.status === 'active' ? `In progress${p.progress ? ` · ${p.progress}%` : ''}` : p.status === 'blocked' ? 'Blocked' : p.status === 'at_risk' ? 'At risk' : 'Next'}{p.by ? ` · ${new Date(`${p.by}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : ''}</div>
+              {p.status !== 'done' && p.progress > 0 && <div className="mb"><i style={{ width: `${p.progress}%` }} /></div>}
+              {(p.status === 'active' || p.status === 'blocked' || p.status === 'at_risk') && p.note && <div className="mn">{p.note}</div>}
+            </div>
+          ))}
+        </section>
+      )}
 
       <div className="ml-grid">
-        <section className="ml-sec state">
-          <h5>Current state</h5>
-          {s.assessment.length ? s.assessment.map(a => (
-            <div key={a.label} className="as" title={a.note}>
-              <div className="al"><span>{a.label}</span><b>{a.score === null ? '—' : `${a.score}/10`}</b></div>
-              <div className="ab"><i style={{ width: `${a.score === null ? 0 : a.score * 10}%` }} /></div>
-              {a.note && <div className="an">{a.note}</div>}
-            </div>
-          )) : <div className="dim">Nothing to score yet.</div>}
-        </section>
+        {metrics.length > 0 ? (
+          <section className="ml-sec metrics">
+            <h5>Success metrics</h5>
+            {metrics.map(x => (
+              <div key={x.key} className="mt-row" title={x.measured ? `Measured: ${x.basis}` : x.basis}>
+                <div className="al"><span>{x.label}</span><b>{fmtNum(x.current, x.unit)}<em> / {fmtNum(x.target, x.unit)}</em></b></div>
+                <div className={`ab${x.pct >= 100 ? ' hit' : ''}`}><i style={{ width: `${x.pct ?? 0}%` }} /></div>
+                {!x.measured && <div className="an">Not measured yet: {x.basis}</div>}
+              </div>
+            ))}
+          </section>
+        ) : (
+          <section className="ml-sec state">
+            <h5>Current state</h5>
+            {s.assessment.length ? s.assessment.map(a => (
+              <div key={a.label} className="as" title={a.note}>
+                <div className="al"><span>{a.label}</span><b>{a.score === null ? '—' : `${a.score}/10`}</b></div>
+                <div className="ab"><i style={{ width: `${a.score === null ? 0 : a.score * 10}%` }} /></div>
+                {a.note && <div className="an">{a.note}</div>}
+              </div>
+            )) : <div className="dim">Nothing to score yet.</div>}
+          </section>
+        )}
 
         <section className="ml-sec">
           <h5>Trajectory</h5>
@@ -180,6 +212,9 @@ export default function MissionPanel({ inst, run, onOpen }) {
             <div className="bt">{s.bottleneck.title}</div>
             {s.bottleneck.why && <p>{s.bottleneck.why}</p>}
           </>}
+          {metrics.length > 0 && s.assessment.length > 0 && (
+            <div className="drivers">{s.assessment.map(a => <span key={a.label} className="dr" title={a.note}>{a.label} <b>{a.score === null ? '—' : a.score}</b></span>)}</div>
+          )}
         </section>
 
         {s.next && (
@@ -208,12 +243,19 @@ export default function MissionPanel({ inst, run, onOpen }) {
       </div>
 
       <div className="ml-foot">
-        {s.evidence.length > 0 && <button className="linkbtn" onClick={() => setShowEvidence(v => !v)}>{showEvidence ? 'Hide evidence' : `Why Noctus thinks this (${s.evidence.length})`}</button>}
+        {s.evidence.length > 0 && <button className="linkbtn" onClick={() => setShowEvidence(v => v === 'ev' ? false : 'ev')}>{showEvidence === 'ev' ? 'Hide evidence' : `Why Noctus thinks this (${s.evidence.length})`}</button>}
+        {m && (m.risks?.length > 0 || m.constraints?.length > 0) && <button className="linkbtn" onClick={() => setShowEvidence(v => v === 'plan' ? false : 'plan')}>{showEvidence === 'plan' ? 'Hide risks' : 'Risks & constraints'}</button>}
         <span className="grow" />
         <span className="dim">{loop.reviewing ? <><span className="spin" /> Reviewing…</> : `Reviewed ${timeAgo(loop.reviewedAt)}`}</span>
         <button className="btn g sm" onClick={review} disabled={!!busy || loop.reviewing}><Icon name="refresh" />{busy === 'review' ? 'Reviewing…' : 'Review now'}</button>
       </div>
-      {showEvidence && <ul className="ml-ev">{s.evidence.map((e, i) => <li key={i}>{e.text}{e.source && <span className="src"> · {e.source}</span>}</li>)}</ul>}
+      {showEvidence === 'ev' && <ul className="ml-ev">{s.evidence.map((e, i) => <li key={i}>{e.text}{e.source && <span className="src"> · {e.source}</span>}</li>)}</ul>}
+      {showEvidence === 'plan' && m && (
+        <div className="ml-ev ml-plan">
+          {m.constraints?.length > 0 && <><b>Constraints</b><ul>{m.constraints.map((c, i) => <li key={i}>{c}</li>)}</ul></>}
+          {m.risks?.length > 0 && <><b>Risks, and what Noctus does about them</b><ul>{m.risks.map((r, i) => <li key={i}>{r.risk}<span className="src"> → {r.counter}</span></li>)}</ul></>}
+        </div>
+      )}
     </div>
   );
 }

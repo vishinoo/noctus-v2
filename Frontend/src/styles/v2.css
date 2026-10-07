@@ -1480,3 +1480,105 @@
 .v2 .ml-sec.doing > h5, .v2 .ml-sec.doing > .dim { grid-column: 1 / -1; }
 .v2 .ml-sec .al { gap: 10px; }
 .v2 .ml-sec .al span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── Finance and trend widgets (v2/layouts/FinanceWidgets.jsx) ── */
+.v2 .up { color: #3fc47a; } .v2 .dn { color: #ef6a6a; }
+.v2 .fin-list { padding: 4px 8px 10px; }
+.v2 .fin-row { display: grid; grid-template-columns: minmax(0, 1fr) 90px 96px; align-items: center; gap: 12px; padding: 8px 6px; border-bottom: 1px solid var(--v-faint); }
+.v2 .fin-row:last-child { border-bottom: 0; }
+.v2 .fin-row .fs { min-width: 0; display: flex; flex-direction: column; }
+.v2 .fin-row .fs b { font-size: 13px; color: var(--n-text); }
+.v2 .fin-row .fs span { font-size: 11px; color: var(--v-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2 .fin-row .fp { display: flex; flex-direction: column; align-items: flex-end; font-variant-numeric: tabular-nums; }
+.v2 .fin-row .fp b { font-size: 13px; color: var(--n-text); }
+.v2 .fin-row .fp span { font-size: 11.5px; font-weight: 600; }
+.v2 .spk { display: block; overflow: visible; }
+.v2 .spk polyline { fill: none; stroke: var(--v-dim); stroke-width: 1.6; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.v2 .spk.up polyline { stroke: #3fc47a; } .v2 .spk.dn polyline { stroke: #ef6a6a; }
+.v2 .fin-tot { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; padding: 4px 14px 10px; }
+.v2 .fin-tot > div { display: flex; flex-direction: column; gap: 2px; }
+.v2 .fin-tot span { font-size: 11px; color: var(--v-dim); }
+.v2 .fin-tot b { font-size: 17px; font-weight: 800; letter-spacing: -.01em; font-variant-numeric: tabular-nums; color: var(--n-text); }
+.v2 .fin-tot b.up { color: #3fc47a; } .v2 .fin-tot b.dn { color: #ef6a6a; }
+.v2 .fin-tbl-wrap { overflow-x: auto; }
+.v2 .fin-tbl { font-variant-numeric: tabular-nums; }
+.v2 .fin-tbl .r { text-align: right; white-space: nowrap; }
+.v2 .fin-tbl .sub { font-size: 10.5px; color: var(--v-dim); font-weight: 500; }
+.v2 .fin-tbl td.up .sub, .v2 .fin-tbl td.dn .sub { color: inherit; opacity: .8; }
+.v2 .fin-tbl .wcol { display: flex; align-items: center; gap: 6px; min-width: 90px; }
+.v2 .fin-tbl .wbar { flex: 1; height: 5px; border-radius: 99px; background: var(--v-faint); overflow: hidden; }
+.v2 .fin-tbl .wbar i { display: block; height: 100%; background: var(--app-accent, #5b8aff); }
+.v2 .fin-tbl .wcol span { font-size: 11px; color: var(--v-dim); width: 30px; text-align: right; }
+.v2 .fin-tbl.stmt tr.tot td { font-weight: 800; color: var(--n-text); border-top: 1px solid var(--n-glass-line); }
+.v2 .fin-tbl.stmt td.dn { color: #ef6a6a; }
+.v2 .fin-pick { height: 28px; padding: 0 8px; font-size: 12px; width: auto; }
+.v2 .fin-chart .fin-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+.v2 .fin-chart .fin-head b { font-size: 20px; font-weight: 800; color: var(--n-text); }
+.v2 .fin-chart .fin-head span { font-size: 12px; font-weight: 600; }
+.v2 .fin-chart svg { height: 170px; cursor: crosshair; }
+.v2 .fin-chart .fl { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.v2 .fin-chart .fl.up { stroke: #3fc47a; } .v2 .fin-chart .fl.dn { stroke: #ef6a6a; }
+.v2 .fin-chart .fa { stroke: none; opacity: .12; } .v2 .fin-chart .fa.up { fill: #3fc47a; } .v2 .fin-chart .fa.dn { fill: #ef6a6a; }
+.v2 .fin-chart .mk { stroke: var(--app-accent, #5b8aff); stroke-width: 9; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.v2 .fin-chart .hv { stroke: var(--v-dim); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.v2 .fin-ranges { display: flex; align-items: center; gap: 4px; margin-top: 8px; }
+.v2 .fin-ranges button { border: 0; background: none; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; color: var(--v-dim); cursor: pointer; }
+.v2 .fin-ranges button.on { background: var(--v-faint); color: var(--n-text); }
+.v2 .fin-ranges .dim { margin-left: auto; font-size: 11px; }
+.v2 .fin-load { display: grid; place-items: center; height: 170px; }
+.v2 .fin-trend .br { fill: color-mix(in srgb, var(--app-accent, #5b8aff) 55%, transparent); }
+.v2 .fin-trend .br.cur { fill: var(--app-accent, #5b8aff); }
+.v2 .fin-trend .br.hit { fill: #3fc47a; }
+.v2 .fin-trend .tg { stroke: #e5a13a; stroke-width: 1.5; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
+.v2 .fin-note { margin-top: 18px; font-size: 11.5px; color: var(--v-sub); }
+.v2 .fin-note span { font-weight: 700; }
+/* The mission panel's objective, path and metrics (components/MissionPanel.jsx). */
+.v2 .ml-obj { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.5; color: var(--v-sub); }
+.v2 .ml-obj svg { flex-shrink: 0; margin-top: 3px; color: var(--app-accent, #5b8aff); }
+.v2 .ml-path { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(130px, 1fr); gap: 0; overflow-x: auto; padding: 4px 2px 2px; }
+.v2 .ml-path .ms { position: relative; padding-right: 14px; min-width: 0; }
+.v2 .ml-path .mk { display: flex; align-items: center; margin-bottom: 8px; }
+.v2 .ml-path .mk .n { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0; font-size: 11px; font-weight: 800; border: 1.5px solid var(--n-glass-line-h, var(--v-dim)); color: var(--v-dim); background: var(--v-solid); z-index: 1; }
+.v2 .ml-path .mk i { flex: 1; height: 2px; margin-left: 6px; border-radius: 2px; background: var(--v-faint); }
+.v2 .ml-path .ms.done .mk .n { background: #3fc47a; border-color: #3fc47a; color: #04150b; }
+.v2 .ml-path .ms.done .mk i { background: color-mix(in srgb, #3fc47a 55%, transparent); }
+.v2 .ml-path .ms.active .mk .n { border-color: var(--app-accent, #5b8aff); color: var(--app-accent, #5b8aff); box-shadow: 0 0 0 4px color-mix(in srgb, var(--app-accent, #5b8aff) 22%, transparent); }
+.v2 .ml-path .ms.blocked .mk .n { border-color: #ef6a6a; color: #ef6a6a; }
+.v2 .ml-path .ms.at_risk .mk .n { border-color: #e5a13a; color: #e5a13a; }
+.v2 .ml-path .mt { font-size: 12.5px; font-weight: 700; color: var(--n-text); line-height: 1.35; }
+.v2 .ml-path .ms.next .mt { color: var(--v-sub); font-weight: 600; }
+.v2 .ml-path .mm { font-size: 11px; color: var(--v-dim); margin-top: 2px; }
+.v2 .ml-path .ms.active .mm { color: var(--app-accent, #5b8aff); font-weight: 600; }
+.v2 .ml-path .ms.blocked .mm { color: #ef6a6a; font-weight: 600; } .v2 .ml-path .ms.at_risk .mm { color: #e5a13a; font-weight: 600; }
+.v2 .ml-path .mb { height: 3px; border-radius: 99px; background: var(--v-faint); margin-top: 6px; overflow: hidden; }
+.v2 .ml-path .mb i { display: block; height: 100%; background: var(--app-accent, #5b8aff); }
+.v2 .ml-path .mn { font-size: 11px; color: var(--v-sub); margin-top: 5px; line-height: 1.4; }
+.v2 .ml-sec .mt-row { margin-bottom: 11px; }
+.v2 .ml-sec .mt-row:last-child { margin-bottom: 0; }
+.v2 .ml-sec .al b em { font-style: normal; font-weight: 500; color: var(--v-dim); }
+.v2 .ml-sec .ab.hit i { background: #3fc47a; }
+.v2 .ml-sec .drivers { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.v2 .ml-sec .dr { font-size: 11px; color: var(--v-sub); padding: 3px 8px; border-radius: 99px; background: var(--v-faint); }
+.v2 .ml-sec .dr b { color: var(--n-text); margin-left: 2px; }
+.v2 .ml-plan { list-style: none; padding: 12px 14px; }
+.v2 .ml-plan b { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--v-dim); margin: 2px 0 4px; }
+.v2 .ml-plan ul { margin: 0 0 8px; padding-left: 18px; }
+.v2 .vf { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 5px; font-size: 9.5px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; vertical-align: 1px; background: rgba(34,197,94,.14); color: #3fc47a; }
+.v2 .vf.bl { background: rgba(229,161,58,.16); color: #e5a13a; }
+.v2 .ml-job .dot.verified { background: #3fc47a; } .v2 .ml-job .dot.blocked { background: #e5a13a; }
+/* Every icon has a size even when no rule gives it one (an unsized SVG grows to fill its box).
+   Zero specificity, so any explicit size, class rule or size prop still wins. */
+:where(.v2 svg[aria-hidden="true"]:not([width])) { width: 16px; height: 16px; flex-shrink: 0; }
+.v2 .ml-ask { align-items: center; gap: 10px; padding: 10px 12px; flex-wrap: wrap; }
+.v2 .ml-ask .mi { width: 30px; height: 30px; border-radius: 9px; }
+.v2 .ml-ask .grow { flex: 1 1 260px; min-width: 0; }
+.v2 .ml-ask .mt { font-size: 13px; font-weight: 600; margin: 0; }
+.v2 .ml-ask .mt .mk { display: inline; margin-right: 6px; font-size: 10px; color: var(--app-accent, #5b8aff); }
+.v2 .ml-ask .mo { font-weight: 500; color: var(--v-dim); font-size: 11.5px; }
+.v2 .ml-ask .mw { font-size: 11.5px; margin-top: 2px; color: var(--v-dim); }
+.v2 .ml-ask > .field { flex: 0 1 130px; height: 32px; }
+.v2 .ml-sec.metrics .al { flex-direction: column; align-items: flex-start; gap: 1px; }
+.v2 .ml-sec.metrics .al span { font-size: 12px; font-weight: 600; color: var(--v-sub); white-space: normal; }
+.v2 .ml-sec.metrics .al b { font-size: 16px; font-weight: 800; letter-spacing: -.01em; }
+.v2 .fin-tbl td .sub { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2 .fin-pick { height: 30px; padding: 0 26px 0 10px; line-height: 30px; font-size: 12.5px; font-weight: 700; max-width: 120px; }

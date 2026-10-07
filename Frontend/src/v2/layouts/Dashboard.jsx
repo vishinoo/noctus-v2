@@ -19,6 +19,7 @@ import { FieldInput, useFieldSpecs, toStored, initialValue } from '../lib/fields
 import { LAYOUTS, Panel, Kpis, CmdBtn, Empty, Board } from './index.jsx';
 import { trackWidget } from '../lib/track.js';
 import MissionPanel from '../components/MissionPanel.jsx';
+import { WatchlistW, PositionsW, StatementW, PriceChartW, TrendW } from './FinanceWidgets.jsx';
 
 // ── values ────────────────────────────────────────────────────────────────────
 
@@ -639,6 +640,7 @@ const SIZES = {
   table: [2, 4], heatmap: [2, 4], chart: [2, 4], latest: [2, 4],
   list: [1, 4], progress: [1, 4], files: [1, 4], actions: [1, 4],
   outputs: [1, 2], ring: [1, 2], donut: [1, 2], form: [1, 2], text: [1, 2],
+  positions: [2, 4], statement: [2, 4], watchlist: [2, 4], pricechart: [2, 4], trend: [2, 4],
 };
 const colsOf = (w) => w.cols || (w.span === 1 ? 2 : 4);
 
@@ -717,13 +719,20 @@ function Widget(props) {
     case 'outputs': return <OutputsW {...props} />;
     case 'now': return <NowW {...props} />;
     case 'files': return <FilesW {...props} />;
+    case 'watchlist': return <WatchlistW {...props} />;
+    case 'positions': return <PositionsW {...props} />;
+    case 'statement': return <StatementW {...props} />;
+    case 'pricechart': return <PriceChartW {...props} />;
+    case 'trend': return <TrendW {...props} />;
     case 'text': return <Panel title={w.title || 'Notes'}><div className="pb md"><Markdown text={w.markdown} /></div></Panel>;
     default: return null;
   }
 }
 
 export default function Dashboard({ inst, outputs, run, setRows, editing, onChange, onOpen, onMoveFile }) {
-  const widgets = inst.dashboard || [];
+  // A goal's mission panel already shows what Noctus is doing, so the separate panel would repeat it.
+  const all = inst.dashboard || [];
+  const widgets = !editing && inst.goal && all.some(w => w.type === 'goal') ? all.filter(w => w.type !== 'now') : all;
   const move = (i, d) => { const next = [...widgets]; const [x] = next.splice(i, 1); next.splice(i + d, 0, x); onChange(next); };
   const resize = (i, d) => onChange(widgets.map((w, j) => j === i ? { ...w, cols: colsOf(w) + d } : w));
   const remove = (i) => onChange(widgets.filter((_, j) => j !== i));
