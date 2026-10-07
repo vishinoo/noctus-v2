@@ -98,3 +98,31 @@ export async function enrichRows(col, rows) {
   }
   return changed;
 }
+
+// Price history for charts and sparklines: range → Yahoo interval.
+const RANGES = { '5d': '30m', '1mo': '1d', '3mo': '1d', '6mo': '1d', '1y': '1d', '5y': '1wk' };
+const HIST = new Map();        // `${symbol}|${range}` → { at, data }
+const HIST_TTL = 15 * 60 * 1000;
+
+/** A symbol's closes over `range`: { symbol, range, points: [{ t, c }], first, last, changePct } or null. */
+export async function history(symbol, range = '1mo') {
+  const s = clean(symbol);
+  const r = RANGES[range] ? range : '1mo';
+  if (!s) return null;
+  const key = `${s}|${r}`;
+  const hit = HIST.get(key);
+  if (hit && Date.now() - hit.at < HIST_TTL) return hit.data;
+  try {
+    const { data } = await HTTP.get(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(s)}`, { params: { range: r, interval: RANGES[r] } });
+    const res = data?.chart?.result?.[0];
+    const ts = res?.timestamp || [], cl = res?.indicators?.quote?.[0]?.close || [];
+    const points = ts.map((t, i) => ({ t: t * 1000, c: round(cl[i]) })).filter(p => Number.isFinite(p.c));
+    if (!points.length) return null;
+    const out = { symbol: res.meta?.symbol || s, range: r, currency: res.meta?.currency || 'USD', points, first: points[0].c, last: points.at(-1).c, changePct: round(((points.at(-1).c - points[0].c) / points[0].c) * 100) };
+    HIST.set(key, { at: Date.now(), data: out });
+    if (HIST.size > 500) HIST.clear();
+    return out;
+  } catch {
+    return hit?.data || null;
+  }
+}

@@ -31,13 +31,20 @@
  *   files     category?  — uploaded files, optionally one category
  *   text      markdown
  *   native    the built-in screen (built-in layouts only)
+ *
+ * Finance and graphs (v2/layouts/FinanceWidgets.jsx; live data from routes/finance.js):
+ *   watchlist  collection, symbol, note?  — live price, day move and a sparkline per ticker
+ *   positions  collection, symbol, shares, cost, costType  — holdings at live prices: value, P&L, allocation
+ *   statement  collection, period, items, totals?  — line items by period with totals and change
+ *   pricechart symbol? | collection + symbol field, range  — a price history with a range picker
+ *   trend      collection, date, value?, agg, period, target?, cumulative?  — a metric per day/week/month vs a target
  */
 
 import { AUTOFILL_GUIDE } from '../../autofill/index.js';
 import { losersAt, sizeFor, isBeingGenerated } from '../../learning/brief.js';
 import { kindOf } from '../../learning/kinds.js';
 
-export const WIDGET_TYPES = ['banner', 'goal', 'kpis', 'table', 'list', 'board', 'chart', 'donut', 'heatmap', 'ring', 'form', 'progress', 'actions', 'latest', 'outputs', 'files', 'text', 'native', 'now'];
+export const WIDGET_TYPES = ['banner', 'goal', 'kpis', 'table', 'list', 'board', 'chart', 'donut', 'heatmap', 'ring', 'form', 'progress', 'actions', 'latest', 'outputs', 'files', 'text', 'native', 'now', 'watchlist', 'positions', 'statement', 'pricechart', 'trend'];
 export const FIELD_FORMATS = ['text', 'number', 'money', 'percent', 'date', 'time', 'status', 'url'];
 const AGGS = ['count', 'sum', 'avg', 'min', 'max', 'latest'];
 const ICONS = ['play', 'bulb', 'quiz', 'file', 'clip', 'cal', 'list', 'checksq', 'news', 'mail', 'search', 'chart', 'pen', 'filter', 'spark', 'refresh'];
@@ -234,6 +241,53 @@ export function cleanDashboard(widgets, inst) {
         w.buttons = buttons;
         break;
       }
+      case 'watchlist':
+      case 'positions': {
+        if (!cols[col] || !hasField(col, raw.symbol)) continue;
+        w.collection = col; w.symbol = raw.symbol;
+        if (raw.type === 'watchlist') {
+          if (hasField(col, raw.note)) w.note = raw.note;
+        } else {
+          if (!hasField(col, raw.shares) || !hasField(col, raw.cost)) continue;
+          w.shares = raw.shares; w.cost = raw.cost; w.costType = raw.costType === 'total' ? 'total' : 'per_share';
+        }
+        if (['5d', '1mo', '3mo', '6mo', '1y'].includes(raw.range)) w.range = raw.range;
+        break;
+      }
+      case 'statement': {
+        if (!cols[col] || !hasField(col, raw.period)) continue;
+        const items = (Array.isArray(raw.items) ? raw.items : []).filter(f => hasField(col, f) && f !== raw.period).slice(0, 10);
+        if (!items.length) continue;
+        w.collection = col; w.period = raw.period; w.items = items;
+        const totals = (Array.isArray(raw.totals) ? raw.totals : []).slice(0, 3).map(t => ({
+          label: str(t?.label, 32), plus: (t?.plus || []).filter(f => items.includes(f)), minus: (t?.minus || []).filter(f => items.includes(f)),
+        })).filter(t => t.label && (t.plus.length || t.minus.length));
+        if (totals.length) w.totals = totals;
+        w.periods = Math.min(12, Math.max(2, Number(raw.periods) || 6));
+        break;
+      }
+      case 'pricechart': {
+        const sym = String(raw.symbol || '').toUpperCase().replace(/[^A-Z0-9.\-=^]/g, '').slice(0, 15);
+        if (cols[col] && hasField(col, raw.field)) { w.collection = col; w.field = raw.field; }
+        else if (sym) w.symbol = sym;
+        else continue;
+        w.range = ['5d', '1mo', '3mo', '6mo', '1y', '5y'].includes(raw.range) ? raw.range : '6mo';
+        if (raw.markers && cols[raw.markers.collection] && hasField(raw.markers.collection, raw.markers.date) && hasField(raw.markers.collection, raw.markers.price)) {
+          w.markers = { collection: raw.markers.collection, date: raw.markers.date, price: raw.markers.price, ...(hasField(raw.markers.collection, raw.markers.symbol) ? { symbol: raw.markers.symbol } : {}) };
+        }
+        break;
+      }
+      case 'trend': {
+        if (!cols[col] || !hasField(col, raw.date)) continue;
+        w.collection = col; w.date = raw.date;
+        w.agg = ['sum', 'avg', 'count', 'last'].includes(raw.agg) ? raw.agg : 'sum';
+        if (w.agg !== 'count') { if (!hasField(col, raw.value)) continue; w.value = raw.value; }
+        w.period = ['day', 'week', 'month'].includes(raw.period) ? raw.period : 'week';
+        if (Number(raw.target) > 0) w.target = Number(raw.target);
+        if (raw.cumulative === true) w.cumulative = true;
+        if (FIELD_FORMATS.includes(raw.format)) w.format = raw.format;
+        break;
+      }
       case 'latest':
       case 'outputs':
         if (agentKeys.has(raw.agent)) w.agent = raw.agent;
@@ -331,6 +385,11 @@ export const SIZES = {
   donut:   { min: 1, max: 2, def: 1 },
   form:    { min: 1, max: 2, def: 1 },
   text:    { min: 1, max: 2, def: 1 },
+  watchlist: { min: 2, max: 4, def: 2 },
+  positions: { min: 2, max: 4, def: 4 },
+  statement: { min: 2, max: 4, def: 4 },
+  pricechart:{ min: 2, max: 4, def: 2 },
+  trend:     { min: 2, max: 4, def: 2 },
 };
 const clampCols = (type, n) => { const z = SIZES[type] || { min: 1, max: 4, def: 2 }; return Math.min(z.max, Math.max(z.min, n || z.def)); };
 
@@ -477,10 +536,16 @@ export const WIDGET_GUIDE = `Widgets (all go in "widgets", laid out left to righ
 - {"type":"files","title":"...","category":"<upload category key, optional>"}
 - {"type":"text","title":"...","markdown":"<short guidance>"}
 - {"type":"native"}   the app's built-in screen (only when it has one)
+Finance and graphs (use these for money, markets and anything measured over time):
+- {"type":"watchlist","title":"...","collection":"<c>","symbol":"<ticker field>","note":"<f, optional>","range":"1mo"}   live price, day move and a sparkline for every ticker in the list (stocks, ETFs, crypto as BTC-USD)
+- {"type":"positions","title":"Portfolio","collection":"<c>","symbol":"<ticker field>","shares":"<numeric field>","cost":"<cost field>","costType":"per_share"|"total"}   holdings at live prices: market value, P&L in $ and %, allocation, totals. For any app that holds investments
+- {"type":"pricechart","title":"...","collection":"<c>","field":"<ticker field>","range":"6mo","markers":{"collection":"<trades c>","date":"<f>","price":"<f>","symbol":"<f>"}}   a price history with a range picker (pick among the list's tickers); or {"symbol":"SPY"} for one fixed ticker. Markers show the user's trades on it
+- {"type":"statement","title":"P&L","collection":"<c>","period":"<month or period field>","items":["revenue","cogs","marketing",...],"totals":[{"label":"Gross profit","plus":["revenue"],"minus":["cogs"]}],"periods":6}   a financial statement: line items down, periods across, totals and change vs the previous period. For budgets, P&L, cash flow, unit economics
+- {"type":"trend","title":"...","collection":"<c>","date":"<date field>","value":"<numeric field>","agg":"sum"|"avg"|"count"|"last","period":"day"|"week"|"month","target":<number, optional>,"cumulative":false,"format":"money"|"number"|"percent"}   a metric per day/week/month against a target line: weekly minutes vs goal, monthly revenue vs plan, savings to date (cumulative)
 In rowCommand, {field} is replaced with that row's value; it must be an agent command (e.g. analyze this row), never a data command.
 Design it like a dedicated product for this job, not a generic admin page: pick the visual that makes each thing obvious (a ring for a weekly goal, a heatmap for streaks, a donut for a mix, a board for stages, a line or area for trends), give it a form where the user logs things by hand, and use status-like fields (priority, urgency, stage) so they show in colour.
 Bento layout — the whole dashboard should fit in about two screens, with no empty corners:
-- Every row adds up to exactly 4 columns. Allowed sizes: banner, kpis, board, native = 4. goal = 2-4 (usually 4). table, heatmap = 2-4 (usually 3). chart, latest = 2-4. list, progress, files, actions = 1-4. ring, donut, form, text, outputs = 1-2.
+- Every row adds up to exactly 4 columns. Allowed sizes: banner, kpis, board, native = 4. positions, statement = 2-4 (usually 4). watchlist, pricechart, trend = 2-4 (usually 2). goal = 2-4 (usually 4). table, heatmap = 2-4 (usually 3). chart, latest = 2-4. list, progress, files, actions = 1-4. ring, donut, form, text, outputs = 1-2.
 - Good rows: [banner 4] · [kpis 4] · [chart 2, ring 1, donut 1] · [table 3, actions 1] · [heatmap 3, form 1] · [latest 2, list 1, outputs 1] · [board 4].
 - Lead with banner then kpis. Put the most-used thing (the main table, board or chart) in the first row below them. Pair each big widget with a small companion (a table with its actions, a heatmap with its log form, a chart with its goal ring).
 - 5-9 widgets. Never two tables or two charts of the same data; never a widget that repeats another.

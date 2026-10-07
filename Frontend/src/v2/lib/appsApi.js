@@ -45,6 +45,10 @@ export const appsApi = {
   setLoop:      (id, patch)   => call(api.patch(`/apps/${id}/loop`, patch)),
   startJob:     (id, body)    => call(api.post(`/apps/${id}/jobs`, body)),
   cancelJob:    (id, jid)     => call(api.post(`/apps/${id}/jobs/${jid}/cancel`)),
+  // Live market data for the finance widgets (Backend/routes/finance.js).
+  quotes:       (symbols)     => call(api.get('/apps/market/quotes', { params: { symbols: symbols.join(',') } })),
+  history:      (symbol, range) => call(api.get('/apps/market/history', { params: { symbol, range } })),
+  histories:    (symbols, range) => call(api.get('/apps/market/histories', { params: { symbols: symbols.join(','), range } })),
   linkSheet:    (id, collection, url) => call(api.put(`/apps/${id}/sheets/${collection}`, { url })),
   syncSheets:   (id, staleOnly = false) => call(api.post(`/apps/${id}/sheets/sync`, { staleOnly })),
   clearSample:  (id)        => call(api.post(`/apps/${id}/clear-sample`)),

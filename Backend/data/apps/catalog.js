@@ -605,9 +605,11 @@ Restaurant, café and bar managers who'd rather not find out they're out of lime
 ];
 
 import { PRODUCTIVITY_APPS } from './productivity.js';
+import { FINANCE_APPS } from './finance.js';
 
 export const BUILTIN_APPS = [
   ...PRODUCTIVITY_APPS,
+  ...FINANCE_APPS,
   ...LEGACY_APPS.map(a => (a.keepListed ? a : { ...a, listed: false })),
 ];
 
