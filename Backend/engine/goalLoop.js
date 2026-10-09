@@ -105,6 +105,12 @@ Return ONE JSON object and nothing else:
  "asks": [{"list": "<list key>", "field": "<field>", "prompt": "<what to measure, how: Test your vertical: 3 attempts, best score>", "why": "<why you need it now>"}],
  "milestones": [{"id": "<milestone id>", "status": "done" | "active" | "next" | "blocked" | "at_risk", "progress": 0-100, "note": "<what's done and what's left, from the data>"}]}
 
+BREVITY (it's read at a glance on a dashboard, so every word must earn its place):
+- trajectory.summary ≤ 12 words with the key number; bottleneck.title ≤ 6 words, bottleneck.why ≤ 15 words.
+- next.title ≤ 8 words, an action ("Email 3 analysts at RBC"); next.why ≤ 12 words; at most 3 steps, each ≤ 10 words.
+- milestone notes ≤ 10 words; assessment notes ≤ 10 words; evidence ≤ 3 items, each ≤ 14 words.
+- Plain words, no jargon, no restating the goal.
+
 Rules:
 - 2 to 5 assessment items: the few drivers that decide THIS goal (for a tournament: conditioning, explosiveness, skill, recovery; for MRR: leads, conversion, ARPU). Score how strong they are on that driver right now, 0-10, from evidence — not how much of the plan is done. null when there's no data, and say what's missing.
 - Read the free text (notes, comments, how it felt): "felt terrible", "slept 5h20", "knee hurts", "skipped, too busy" are evidence, as much as numbers are.
@@ -146,21 +152,21 @@ function cleanState(s, inst) {
   const cmd = String(next.command || '').trim();
   return {
     assessment: (Array.isArray(s.assessment) ? s.assessment : []).slice(0, 5).filter(a => a?.label)
-      .map(a => ({ label: clip(a.label, 40), score: num10(a.score), note: clip(a.note, 200) })),
-    trajectory: { status: ['on_track', 'at_risk', 'off_track', 'unknown'].includes(s.trajectory?.status) ? s.trajectory.status : 'unknown', summary: clip(s.trajectory?.summary, 220) },
-    bottleneck: s.bottleneck?.title ? { title: clip(s.bottleneck.title, 90), why: clip(s.bottleneck.why, 300) } : null,
+      .map(a => ({ label: clip(a.label, 32), score: num10(a.score), note: clip(a.note, 90) })),
+    trajectory: { status: ['on_track', 'at_risk', 'off_track', 'unknown'].includes(s.trajectory?.status) ? s.trajectory.status : 'unknown', summary: clip(s.trajectory?.summary, 110) },
+    bottleneck: s.bottleneck?.title ? { title: clip(s.bottleneck.title, 60), why: clip(s.bottleneck.why, 130) } : null,
     next: next.title ? {
-      title: clip(next.title, 100), why: clip(next.why, 300), duration: next.duration ? clip(next.duration, 30) : null,
-      steps: (Array.isArray(next.steps) ? next.steps : []).slice(0, 8).map(x => clip(x, 140)).filter(Boolean),
+      title: clip(next.title, 70), why: clip(next.why, 120), duration: next.duration ? clip(next.duration, 30) : null,
+      steps: (Array.isArray(next.steps) ? next.steps : []).slice(0, 3).map(x => clip(x, 80)).filter(Boolean),
       command: cmd && commands.has(cmd.split(/\s/)[0].toLowerCase()) ? cmd.slice(0, 200) : null,
       delegate: next.delegate ? clip(next.delegate, 600) : null,
     } : null,
-    evidence: (Array.isArray(s.evidence) ? s.evidence : []).slice(0, 6).filter(e => e?.text).map(e => ({ text: clip(e.text, 200), source: clip(e.source, 40) })),
+    evidence: (Array.isArray(s.evidence) ? s.evidence : []).slice(0, 3).filter(e => e?.text).map(e => ({ text: clip(e.text, 130), source: clip(e.source, 30) })),
     // The path: the mission's milestones with where each stands.
     milestones: (inst.mission?.milestones || []).map(m => {
       const v = (Array.isArray(s.milestones) ? s.milestones : []).find(x => x?.id === m.id) || {};
       const status = ['done', 'active', 'next', 'blocked', 'at_risk'].includes(v.status) ? v.status : 'next';
-      return { ...m, status, progress: status === 'done' ? 100 : Math.max(0, Math.min(100, Math.round(Number(v.progress) || 0))), note: clip(v.note, 200) };
+      return { ...m, status, progress: status === 'done' ? 100 : Math.max(0, Math.min(100, Math.round(Number(v.progress) || 0))), note: clip(v.note, 80) };
     }),
   };
 }

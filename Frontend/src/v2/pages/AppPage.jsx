@@ -10,7 +10,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { Icon, AppTile, outputIcon } from '../lib/icons.jsx';
+import { Icon, AppTile } from '../lib/icons.jsx';
 import { appsApi, timeAgo } from '../lib/appsApi.js';
 import { useV2, APP_EVENT } from '../lib/v2store.js';
 import { Panel } from '../layouts/index.jsx';
@@ -19,6 +19,7 @@ import { CategoryPanel } from '../components/Categories.jsx';
 import CommandForm, { needsInputs } from '../components/CommandForm.jsx';
 import { OutputDrawer, PublishModal } from '../components/AppPieces.jsx';
 import AppSettings from '../components/AppSettings.jsx';
+import ActivityPanel from '../components/ActivityPanel.jsx';
 
 // ── command bar ───────────────────────────────────────────────────────────────
 /**
@@ -265,25 +266,6 @@ function Rail({ width, onResize, outputs, fresh, onUpload, children }) {
 }
 
 // ── outputs ───────────────────────────────────────────────────────────────────
-function Outputs({ outputs, onOpen, fresh }) {
-  return (
-    <Panel title="Outputs" right={<small>{outputs.filter(o => o.status === 'done').length}</small>}>
-      <div className="pb">
-        {outputs.length ? outputs.slice(0, 40).map(o => (
-          <div key={o.outputId} className={`orow${o.status === 'failed' ? ' failed' : ''}${fresh.has(o.outputId) ? ' new' : ''}`} onClick={() => onOpen(o.outputId)}>
-            {o.status === 'running' ? <span className="spin" /> : <span className="oic"><Icon name={o.status === 'failed' ? 'alert' : outputIcon(o.type)} /></span>}
-            <div className="grow">
-              <div className="t">{o.status === 'running' ? <>Running <span className="mono">{o.command ? `${o.command} ${o.args || ''}` : o.agentName}</span>…</> : o.title}</div>
-              <div className="m">{o.status === 'running' ? o.agentName : `${o.status === 'failed' ? 'Failed' : o.status === 'waiting' ? 'Waiting for approval' : o.type} · ${timeAgo(o.createdAt)}${o.dataNote ? ` · ${o.dataNote}` : ''}`}</div>
-              {o.status === 'done' && o.summary && <div className="s">{o.summary}</div>}
-            </div>
-          </div>
-        )) : <div className="empty">Nothing yet. Run a command, or upload a file.</div>}
-      </div>
-    </Panel>
-  );
-}
-
 // ── the page ──────────────────────────────────────────────────────────────────
 export default function AppPage() {
   const { id } = useParams();
@@ -538,7 +520,7 @@ export default function AppPage() {
           </div>
           <Rail width={railW} onResize={resizeRail} outputs={outputs} fresh={fresh} onUpload={upload}>
             <Uploads inst={inst} targets={view.linkTargets} onUpload={upload} uploading={uploading} onPatchFile={patchFile} onLinkSheet={linkSheet} />
-            <Outputs outputs={outputs} onOpen={setDrawer} fresh={fresh} />
+            <ActivityPanel inst={inst} outputs={outputs} onOpen={setDrawer} fresh={fresh} />
           </Rail>
         </div>
       )}

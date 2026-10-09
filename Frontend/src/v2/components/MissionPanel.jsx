@@ -46,31 +46,35 @@ function Ask({ a, id, onDone, more = 0 }) {
   );
 }
 
-function Job({ j, id, onChange, onOpen }) {
-  const [open, setOpen] = useState(j.status === 'running');
-  const done = j.steps.filter(s => s.status === 'done' || s.status === 'verified').length;
+/** A metric at a glance: a ring for progress, or ticks when the target is a small count (3 of 5). */
+function Metric({ x }) {
+  const pct = Math.max(0, Math.min(100, x.pct ?? 0));
+  const n = (v) => (v === null || v === undefined ? '—' : `${x.unit === '$' ? '$' : ''}${Number(v).toLocaleString(undefined, { maximumFractionDigits: 1, notation: Math.abs(v) >= 10000 ? 'compact' : 'standard' })}`);
+  const ticks = x.direction !== 'down' && Number.isInteger(x.target) && x.target > 0 && x.target <= 10 && (x.current === null || Number.isInteger(x.current));
+  const unit = x.unit && x.unit !== '$' ? ` ${x.unit}` : '';
   return (
-    <div className={`ml-job ${j.status}`}>
-      <button className="jh" onClick={() => setOpen(o => !o)} aria-expanded={open}>
-        {j.status === 'running' ? <span className="spin" /> : <span className={`ti ${j.status === 'done' ? 'ok' : j.status === 'partial' ? 'part' : 'bad'}`}><Icon name={j.status === 'done' ? 'check' : j.status === 'partial' ? 'alert' : 'x'} size={11} /></span>}
-        <span className="grow jt">{j.title}</span>
-        <span className="jm">{j.status === 'running' ? (j.steps.length ? `${done} of ${j.steps.length}` : 'Planning') : timeAgo(j.finishedAt || j.createdAt)}</span>
-      </button>
-      {open && (
-        <div className="jb">
-          {j.thinking.at(-1) && j.status === 'running' && <div className="jth"><Icon name="bulb" size={11} />{j.thinking.at(-1)}</div>}
-          {j.steps.map((s, i) => (
-            <div key={i} className={`js ${s.status}${s.outputId ? ' clk' : ''}`} onClick={s.outputId ? () => onOpen?.(s.outputId) : undefined}>
-              {s.status === 'running' ? <span className="spin" /> : <span className={`dot ${s.status}`} />}
-              <span className="grow">{s.title}{s.status === 'verified' && <span className="vf">Verified</span>}{s.status === 'blocked' && <span className="vf bl">Needs you</span>}{(s.evidence || s.note) && s.status !== 'running' ? <span className="jn"> · {s.evidence || s.note}</span> : null}</span>
-            </div>
-          ))}
-          {j.reply && j.status !== 'running' && <div className="jr">{j.reply}</div>}
-          {j.status === 'running' && <button className="btn g sm" onClick={async () => { await appsApi.cancelJob(id, j.id).catch(() => {}); onChange(); }}>Stop</button>}
-        </div>
+    <div className={`mx${pct >= 100 ? ' hit' : ''}${!x.measured ? ' off' : ''}`} title={`${x.label}: ${n(x.current)}${unit} of ${n(x.target)}${unit}${x.measured ? ` · ${x.basis}` : ` · not measured yet: ${x.basis}`}`}>
+      {ticks ? (
+        <div className="mx-ticks">{Array.from({ length: x.target }, (_, i) => <i key={i} className={i < (x.current || 0) ? 'on' : ''} />)}</div>
+      ) : (
+        <svg className="mx-ring" viewBox="0 0 44 44" aria-hidden="true">
+          <circle cx="22" cy="22" r="18" className="bg" />
+          <circle cx="22" cy="22" r="18" className="fg" strokeDasharray={`${(pct / 100) * 113.1} 113.1`} transform="rotate(-90 22 22)" />
+          <text x="22" y="25.5" textAnchor="middle">{x.current === null ? '—' : `${pct}%`}</text>
+        </svg>
       )}
+      <div className="mx-l">{x.label}</div>
+      <div className="mx-v">{n(x.current)}<span> / {n(x.target)}{unit}</span></div>
     </div>
   );
+}
+
+/** Today's steps as ticks you can check off (kept for the day on this device). */
+function useTicks(id, title) {
+  const key = `noctus.ticks.${id}.${new Date().toLocaleDateString('en-CA')}.${String(title || '').slice(0, 40)}`;
+  const [on, setOn] = useState(() => { try { return JSON.parse(localStorage.getItem(key) || '[]'); } catch { return []; } });
+  const toggle = (i) => setOn(prev => { const next = prev.includes(i) ? prev.filter(x => x !== i) : [...prev, i]; try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* private mode */ } return next; });
+  return [on, toggle];
 }
 
 export default function MissionPanel({ inst, run, onOpen }) {
@@ -79,6 +83,7 @@ export default function MissionPanel({ inst, run, onOpen }) {
   const [jobs, setJobs] = useState([]);
   const [busy, setBusy] = useState('');
   const [showEvidence, setShowEvidence] = useState(false);
+  const [ticks, tick] = useTicks(id, loop?.state?.next?.title);
   const seen = useRef({ reviewedAt: null, jobs: '' });
 
   const applyView = (view) => view && sendToApp({ type: 'view', view, keepMode: true });
@@ -121,9 +126,6 @@ export default function MissionPanel({ inst, run, onOpen }) {
     catch (e) { toast.error(e.message); }
     finally { setBusy(''); }
   };
-  const autopilot = async (on) => {
-    try { const r = await appsApi.setLoop(id, { autopilot: on }); setLoop(r.loop); } catch (e) { toast.error(e.message); }
-  };
 
   if (!loop) return <div className="mission loading"><span className="spin" />Reading where things stand…</div>;
   const s = loop.state;
@@ -143,21 +145,17 @@ export default function MissionPanel({ inst, run, onOpen }) {
   const metrics = (s.metrics || []).filter(m => m.label);
   const path = s.milestones || [];
   const m = loop.mission;
-  const fmtNum = (v, unit) => (v === null || v === undefined ? '—' : `${unit === '$' ? '$' : ''}${Number(v).toLocaleString(undefined, { maximumFractionDigits: 1 })}${unit && unit !== '$' ? ` ${unit}` : ''}`);
+  const activeAt = path.findIndex(p => p.status !== 'done');
 
   return (
     <div className="mission">
-      {m?.objective && <div className="ml-obj"><Icon name="target" size={13} /><span>{m.objective}</span></div>}
+      {m?.objective && <div className="ml-obj" title={m.objective}><Icon name="target" size={13} /><span>{m.objective}</span></div>}
       {change && (
         <div className="ml-change">
-          <div className="ch"><Icon name="bolt" size={13} />Noctus changed your plan<span className="when">{timeAgo(change.at)}</span></div>
-          <div className="ct">{change.title}</div>
-          {change.why && <div className="cw">{change.why}</div>}
-          {change.summary && change.summary !== change.title && <div className="cs">{change.summary}</div>}
-          <div className="ca">
-            <button className="btn acc sm" disabled={busy === change.id} onClick={() => decide(change, true)}>Keep change</button>
-            <button className="btn g sm" disabled={busy === change.id} onClick={() => decide(change, false)}><Icon name="back" />Undo</button>
-          </div>
+          <Icon name="bolt" size={14} />
+          <div className="grow" title={[change.why, change.summary].filter(Boolean).join(' · ')}><b>Plan changed:</b> {change.title}</div>
+          <button className="btn acc sm" disabled={busy === change.id} onClick={() => decide(change, true)}>Keep</button>
+          <button className="btn g sm" disabled={busy === change.id} onClick={() => decide(change, false)}>Undo</button>
         </div>
       )}
       {/* One measurement at a time: the next shows once this one is answered or skipped. */}
@@ -170,9 +168,8 @@ export default function MissionPanel({ inst, run, onOpen }) {
             <div key={p.id} className={`ms ${p.status}`} title={[p.done_when && `Done when: ${p.done_when}`, p.note].filter(Boolean).join('\n')}>
               <div className="mk"><span className="n">{p.status === 'done' ? <Icon name="check" size={11} /> : p.status === 'blocked' ? '!' : i + 1}</span>{i < path.length - 1 && <i />}</div>
               <div className="mt">{p.title}</div>
-              <div className="mm">{p.status === 'done' ? 'Done' : p.status === 'active' ? `In progress${p.progress ? ` · ${p.progress}%` : ''}` : p.status === 'blocked' ? 'Blocked' : p.status === 'at_risk' ? 'At risk' : 'Next'}{p.by ? ` · ${new Date(`${p.by}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : ''}</div>
-              {p.status !== 'done' && p.progress > 0 && <div className="mb"><i style={{ width: `${p.progress}%` }} /></div>}
-              {(p.status === 'active' || p.status === 'blocked' || p.status === 'at_risk') && p.note && <div className="mn">{p.note}</div>}
+              <div className="mm">{p.by ? new Date(`${p.by}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''}{i === activeAt && p.progress > 0 ? `${p.by ? ' · ' : ''}${p.progress}%` : ''}</div>
+              {i === activeAt && p.progress > 0 && <div className="mb"><i style={{ width: `${p.progress}%` }} /></div>}
             </div>
           ))}
         </section>
@@ -180,82 +177,40 @@ export default function MissionPanel({ inst, run, onOpen }) {
 
       <div className="ml-grid">
         {metrics.length > 0 ? (
-          <section className="ml-sec metrics">
-            <h5>Success metrics</h5>
-            {metrics.map(x => (
-              <div key={x.key} className="mt-row" title={x.measured ? `Measured: ${x.basis}` : x.basis}>
-                <div className="al"><span>{x.label}</span><b>{fmtNum(x.current, x.unit)}<em> / {fmtNum(x.target, x.unit)}</em></b></div>
-                <div className={`ab${x.pct >= 100 ? ' hit' : ''}`}><i style={{ width: `${x.pct ?? 0}%` }} /></div>
-                {!x.measured && <div className="an">Not measured yet: {x.basis}</div>}
-              </div>
-            ))}
+          <section className="ml-sec metrics2">
+            {metrics.map(x => <Metric key={x.key} x={x} />)}
           </section>
-        ) : (
-          <section className="ml-sec state">
-            <h5>Current state</h5>
-            {s.assessment.length ? s.assessment.map(a => (
-              <div key={a.label} className="as" title={a.note}>
-                <div className="al"><span>{a.label}</span><b>{a.score === null ? '—' : `${a.score}/10`}</b></div>
-                <div className="ab"><i style={{ width: `${a.score === null ? 0 : a.score * 10}%` }} /></div>
-                {a.note && <div className="an">{a.note}</div>}
-              </div>
-            )) : <div className="dim">Nothing to score yet.</div>}
+        ) : s.assessment.length > 0 && (
+          <section className="ml-sec metrics2">
+            {s.assessment.map(a => <Metric key={a.label} x={{ key: a.label, label: a.label, current: a.score, target: 10, pct: a.score === null ? null : a.score * 10, measured: a.score !== null, basis: a.note || '' }} />)}
           </section>
         )}
-
-        <section className="ml-sec">
-          <h5>Trajectory</h5>
-          <span className={`tag ${trajTone}`}>{trajLabel}</span>
-          {s.trajectory.summary && <p>{s.trajectory.summary}</p>}
-          {s.bottleneck && <>
-            <h5 className="sp">Bottleneck</h5>
-            <div className="bt">{s.bottleneck.title}</div>
-            {s.bottleneck.why && <p>{s.bottleneck.why}</p>}
-          </>}
-          {metrics.length > 0 && s.assessment.length > 0 && (
-            <div className="drivers">{s.assessment.map(a => <span key={a.label} className="dr" title={a.note}>{a.label} <b>{a.score === null ? '—' : a.score}</b></span>)}</div>
-          )}
-        </section>
 
         {s.next && (
           <section className="ml-sec today">
-            <h5>Today’s mission{s.next.duration ? <span className="dur">{s.next.duration}</span> : null}</h5>
-            <div className="nt">{s.next.title}</div>
-            {s.next.why && <p className="why">Why: {s.next.why}</p>}
-            {s.next.steps.length > 0 && <ol>{s.next.steps.map((x, i) => <li key={i}>{x}</li>)}</ol>}
+            <h5>Today{s.next.duration ? <span className="dur">{s.next.duration}</span> : null}</h5>
+            <div className="nt" title={s.next.why ? `Why: ${s.next.why}` : undefined}>{s.next.title}</div>
+            {s.next.steps.length > 0 && (
+              <div className="ticks">{s.next.steps.map((x, i) => (
+                <label key={i} className={ticks.includes(i) ? 'on' : ''}><input type="checkbox" checked={ticks.includes(i)} onChange={() => tick(i)} /><span>{x}</span></label>
+              ))}</div>
+            )}
             <div className="na">
               {s.next.command && <button className="btn acc sm" onClick={() => run(s.next.command)}><Icon name="play" />Start</button>}
-              {s.next.delegate && <button className={`btn ${s.next.command ? 'g' : 'acc'} sm`} disabled={busy === 'job'} onClick={() => delegate(s.next)}><Icon name="bot" />{busy === 'job' ? 'Starting…' : 'Let Noctus do it'}</button>}
+              {s.next.delegate && <button className={`btn ${s.next.command ? 'g' : 'acc'} sm`} disabled={busy === 'job'} onClick={() => delegate(s.next)} title={s.next.delegate}><Icon name="bot" />{busy === 'job' ? 'Starting…' : 'Let Noctus do it'}</button>}
             </div>
           </section>
         )}
-
-        <section className="ml-sec doing">
-          <h5>Noctus is doing
-            <label className="ap" title="When the daily review finds work Noctus can do itself, it starts it">
-              <input type="checkbox" checked={loop.autopilot !== false} onChange={e => autopilot(e.target.checked)} />Autopilot
-            </label>
-          </h5>
-          {jobs.filter((j, i) => j.status === 'running' || i < 3).slice(0, 4).map(j => <Job key={j.id} j={j} id={id} onChange={load} onOpen={onOpen} />)}
-          {(s.auto || []).map((t, i) => <div key={i} className="au"><Icon name="clock" size={12} />{t}</div>)}
-          {!jobs.length && !(s.auto || []).length && <div className="dim">Nothing runs by itself yet. Ask Indy to “add a worker that…”.</div>}
-        </section>
       </div>
 
       <div className="ml-foot">
-        {s.evidence.length > 0 && <button className="linkbtn" onClick={() => setShowEvidence(v => v === 'ev' ? false : 'ev')}>{showEvidence === 'ev' ? 'Hide evidence' : `Why Noctus thinks this (${s.evidence.length})`}</button>}
-        {m && (m.risks?.length > 0 || m.constraints?.length > 0) && <button className="linkbtn" onClick={() => setShowEvidence(v => v === 'plan' ? false : 'plan')}>{showEvidence === 'plan' ? 'Hide risks' : 'Risks & constraints'}</button>}
+        <span className={`tag ${trajTone}`} title={s.trajectory.summary}>{trajLabel}</span>
+        {s.bottleneck && <span className="bn" title={s.bottleneck.why}>Holding you back: <b>{s.bottleneck.title}</b></span>}
         <span className="grow" />
-        <span className="dim">{loop.reviewing ? <><span className="spin" /> Reviewing…</> : `Reviewed ${timeAgo(loop.reviewedAt)}`}</span>
-        <button className="btn g sm" onClick={review} disabled={!!busy || loop.reviewing}><Icon name="refresh" />{busy === 'review' ? 'Reviewing…' : 'Review now'}</button>
+        {s.evidence.length > 0 && <button className="linkbtn" onClick={() => setShowEvidence(v => v === 'ev' ? false : 'ev')}>Why</button>}
+        <button className="btn g icon sm" onClick={review} disabled={!!busy || loop.reviewing} title={loop.reviewing ? 'Reviewing…' : `Reviewed ${timeAgo(loop.reviewedAt)}. Review now`} aria-label="Review now">{loop.reviewing || busy === 'review' ? <span className="spin" /> : <Icon name="refresh" />}</button>
       </div>
-      {showEvidence === 'ev' && <ul className="ml-ev">{s.evidence.map((e, i) => <li key={i}>{e.text}{e.source && <span className="src"> · {e.source}</span>}</li>)}</ul>}
-      {showEvidence === 'plan' && m && (
-        <div className="ml-ev ml-plan">
-          {m.constraints?.length > 0 && <><b>Constraints</b><ul>{m.constraints.map((c, i) => <li key={i}>{c}</li>)}</ul></>}
-          {m.risks?.length > 0 && <><b>Risks, and what Noctus does about them</b><ul>{m.risks.map((r, i) => <li key={i}>{r.risk}<span className="src"> → {r.counter}</span></li>)}</ul></>}
-        </div>
-      )}
+      {showEvidence === 'ev' && <ul className="ml-ev">{s.evidence.map((e, i) => <li key={i}>{e.text}</li>)}</ul>}
     </div>
   );
 }

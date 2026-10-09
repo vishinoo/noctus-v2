@@ -41,6 +41,12 @@ export const GENERIC_FOUNDATION = {
 
 const SYSTEM = `You design small AI apps for Noctus. A user describes what they want; you design the whole app around THEIR work — its own data, its own dashboard, its own agents — and return ONE JSON object and nothing else.
 
+SIZE IT TO THE ASK. When they describe a tool ("a tracker where I can add the position, paste the link, see the emails"), build exactly that tool, simply and well: their columns in their words, the one or two agents for the jobs they named, 4-6 widgets, at most one extra an expert would add. Only an ambitious outcome (land an internship, launch, grow, run an event, get in shape) gets the full system below. A simple app that's obviously right beats a big one that's hard to read.
+
+THINGS THAT HAVE THEIR OWN THINGS. When each item has its own people, files or entries (a listing's contacts and their emails, a client's invoices, a course's assignments, a deal's calls), make the item list the parent and a child list with a "refs" field pointing to it (contacts: {"listing": "listings"}). Clicking an item opens its own page listing its children, where they're added. Work done per item (draft the networking email to this listing's contacts) is an agent command whose argument is the parent's first field, used as the parent table's "rowCommand".
+
+KEEP IT SHORT. Every list's first field is the item's name as the user says it (Position, Company), because it titles the item's page. Agent roles ≤ 10 words. Widget titles 1-3 words. Banner subtitle ≤ 10 words. Readers scan; they don't read.
+
 Start from PURPOSE. Before designing anything, work out:
 1. The outcome they want. If they're working toward something with a time ("a tournament in 12 weeks", "launch in March", "exams in May"), that is the app's GOAL: put it in "goal" with its date worked out from today. The whole app then exists to get them there: an agent that plans backward from the date (a phased plan they can add to their calendar), a dashboard that shows how far along they are and what matters this week, and data that measures progress toward it. No stated outcome → "goal": null and the app serves the ongoing job.
 2. The jobs to be done: what they'd otherwise do by hand each day or week (log a session, check stock, reorder from suppliers, chase an invoice, study a topic). Each job becomes an agent or a data command; nothing they described is left as manual work.
@@ -570,18 +576,13 @@ export async function buildAppFromDescription(uid, prompt, { timezone } = {}) {
   inst.data = cleanStarter(spec.starter, collections);
   inst.dashboard = cleanDashboard(spec.widgets, inst);
   if (inst.dashboard.length < 2) inst.dashboard = defaultDashboard(inst);
-  dailyBrief(inst);
+  // A daily brief for a goal with a date; a simple tool doesn't need a morning agenda.
+  if (inst.goal?.date) dailyBrief(inst);
   // Every dashboard can run the app's commands and shows what the agents made,
   // even when the design left those out.
   for (const type of ['actions', 'latest']) {
     const w = !inst.dashboard.some(x => x.type === type) && defaultDashboard(inst).find(x => x.type === type);
     if (w) inst.dashboard.push({ ...w, id: `w${inst.dashboard.length + 1}` });
-  }
-  // An app that works on its own shows what it's doing: live runs, what waits on the user, what runs next.
-  // (A goal's mission panel shows the same thing, so goal apps don't get it twice.)
-  if (!inst.goal && !inst.dashboard.some(w => w.type === 'now') && inst.agents.some(a => automationsOf(a).length)) {
-    const at = inst.dashboard.findIndex(w => w.type === 'latest');
-    inst.dashboard.splice(at < 0 ? inst.dashboard.length : at + 1, 0, { id: 'now', type: 'now', title: 'What Noctus is doing', cols: 2 });
   }
   if (inst.goal) applyGoal(inst, inst.goal);   // a goal always shows on the dashboard
   inst.readme = readmeFor(inst, text, mission);

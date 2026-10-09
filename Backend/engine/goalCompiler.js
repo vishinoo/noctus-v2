@@ -32,6 +32,7 @@ const SYSTEM = `You compile what someone wants into the mission a world-class te
  "lists": ["<the data the system keeps, with its key fields, e.g. Workouts (date, type, minutes, effort)>"],
  "inputs": ["<what they can upload or connect, e.g. Strava export, syllabus PDF, Shopify>"]}
 Rules:
+- Size: a request for a tool ("a tracker where I can…") gets 2-3 milestones and 3-6 jobs; only an ambitious outcome gets the full range. Short words everywhere: titles ≤ 6 words, done_when ≤ 12 words.
 - 2-4 metrics that decide it, measurable from data the system keeps (count rows, sum a field, a logged test result). Leading ones (applications sent, sessions done) and the result (offers, vertical jump). Targets realistic for the deadline.
 - 3-7 milestones in order, spread to the deadline (dates from today; none past it). Each "done_when" is something the system can see in its lists or results. An ongoing problem's milestones are the system getting under control (baseline measured, first automation live, a week with no stockouts).
 - 6-14 jobs: everything the objective needs, what they asked for and what an expert would add (nutrition for fitness, follow-ups for outreach, a landing page for a new business). Each is something an AI app can do with web search, uploads, lists, emails, the calendar and pages it builds. Always include the monitor job that compares reality with the plan and re-plans, and the daily "what to do today".

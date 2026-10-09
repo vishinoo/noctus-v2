@@ -421,7 +421,7 @@ export function jobsOf(inst) {
   const running = [...live.values()].filter(j => j.instanceId === inst.instanceId).map(jobView);
   const ids = new Set(running.map(j => j.id));
   // A job stored as running that isn't live was cut off by a restart.
-  return [...running, ...stored.filter(j => !ids.has(j.id)).map(j => j.status === 'running' ? { ...j, status: 'failed', reply: 'Stopped when Noctus restarted. Run it again.' } : j)]
+  return [...running, ...stored.filter(j => !ids.has(j.id)).map(j => ['running', 'waiting'].includes(j.status) ? { ...j, status: 'failed', reply: 'Stopped when Noctus restarted. Run it again.' } : j)]
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, KEEP);
 }
 
@@ -438,7 +438,10 @@ async function saveJob(job) {
 export async function startJob(inst, { title, task, source = 'job', ops }) {
   const text = String(task || '').trim().slice(0, 3000);
   if (!text) throw Object.assign(new Error('What should the job do?'), { status: 400 });
-  if ([...live.values()].filter(j => j.uid === inst.uid).length >= 3) {
+  // The same job asked for twice (a double click, the daily pass): the one already going.
+  const same = [...live.values()].find(j => j.instanceId === inst.instanceId && j.title === clip(title || text, 80));
+  if (same) return jobView(same);
+  if ([...live.values()].filter(j => j.uid === inst.uid && j.status === 'running').length >= 3) {
     throw Object.assign(new Error('Three jobs are already running. Let one finish first.'), { status: 429, expose: true });
   }
   const allowance = await creditAllowance(inst.uid);
@@ -459,22 +462,33 @@ export async function startJob(inst, { title, task, source = 'job', ops }) {
     else if (e.type === 'reply') job.reply = e.text;
   };
   // Charged to the user like anything else they run (Backend/billing/meter.js).
-  withMeter({ uid: inst.uid, action: 'run', app: inst.instanceId }, async () => {
+  // When the AI is at its limit before any step ran, the job waits and tries again
+  // (every 10 minutes, four times) instead of failing with an error.
+  const run = (attempt) => withMeter({ uid: inst.uid, action: 'run', app: inst.instanceId }, async () => {
+    let retry = false;
     try {
+      job.status = 'running'; job.reply = '';
       await planAndRun(env, text, onEvent);
       const ok = job.steps.filter(s => ['done', 'verified'].includes(s.status)).length, bad = job.steps.filter(s => ['failed', 'blocked'].includes(s.status)).length;
       job.status = job.cancelled ? 'cancelled' : !bad ? 'done' : ok ? 'partial' : 'failed';
     } catch (e) {
-      job.status = 'failed';
-      job.reply = e.expose || (e.status && e.status < 500) ? e.message : 'The job hit a problem. Try again.';
-      console.warn('[worker] job failed:', e.message);
+      if (e.status === 503 && !job.steps.length && attempt < 4 && !job.cancelled) {
+        retry = true;
+        job.status = 'waiting';
+        job.reply = `Waiting for the AI to be free. Trying again at ${new Date(Date.now() + 10 * 60_000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: inst.timezone || undefined })}.`;
+      } else {
+        job.status = 'failed';
+        job.reply = e.status === 503 ? 'The AI was unavailable for too long. Run it again later.' : e.expose || (e.status && e.status < 500) ? e.message : 'The job hit a problem. Try again.';
+      }
+      console.warn(`[worker] job ${retry ? 'waiting' : 'failed'}:`, e.message);
     } finally {
-      job.finishedAt = new Date().toISOString();
+      if (!retry) { job.finishedAt = new Date().toISOString(); live.delete(job.id); }
       await flush(currentMeter()).catch(() => {});
-      live.delete(job.id);
       await saveJob(job);
+      if (retry) setTimeout(() => run(attempt + 1).catch(err => console.error('[worker] job crashed:', err)), 10 * 60_000);
     }
-  }).catch(e => console.error('[worker] job crashed:', e));
+  });
+  run(1).catch(e => console.error('[worker] job crashed:', e));
   return jobView(job);
 }
 
