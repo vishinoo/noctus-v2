@@ -15,6 +15,7 @@ import { useCredits, fmtCredits, creditsApi } from '../lib/credits.js';
 import { appsApi } from '../lib/appsApi.js';
 import Indy from './Indy.jsx';
 import UndoKeys from './UndoKeys.jsx';
+import { AboutYouAsk } from './AboutYou.jsx';
 
 /** One app in the Recent list, with a ⋯ menu: settings, or delete it. */
 function RecentApp({ app }) {
@@ -164,6 +165,7 @@ export default function Shell() {
       </main>
       <Indy />
       <UndoKeys />
+      <AboutYouAsk />
     </div>
   );
 }

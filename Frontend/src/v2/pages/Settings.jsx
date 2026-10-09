@@ -15,9 +15,11 @@ import { peopleApi, Avatar, ACCENTS, DEFAULT_ACCENT, BIO_MAX, resizeImage } from
 import ConnectionsPage from '../../pages/ConnectionsPage.jsx';
 import BillingPanel from '../components/BillingPanel.jsx';
 import CapturePanel from '../components/CapturePanel.jsx';
+import { MemorySettings } from '../components/AboutYou.jsx';
 
 export const SECTIONS = [
   ['profile', 'Profile', 'user'],
+  ['memory', 'Memory', 'bulb'],
   ['templates', 'Your templates', 'grid'],
   ['integrations', 'Integrations', 'plug'],
   ['billing', 'Billing', 'card'],
@@ -144,6 +146,12 @@ export default function Settings() {
                 : <button className="btn g sm" onClick={() => setConfirmDel(a.id)} aria-label={`Delete ${a.name}`}><Icon name="trash" />Delete</button>}
             </div>
           )) : <div className="empty">You haven&rsquo;t published anything yet. Open an app and press Publish to share it as a template.</div>}</div>
+        </>}
+
+        {section === 'memory' && <>
+          <h2>Memory</h2>
+          <p className="lead">What Noctus knows about you. Every agent in every app reads it, so what it writes sounds like you and uses your real background. It learns from your resume and what you tell Indy.</p>
+          <MemorySettings />
         </>}
 
         {section === 'integrations' && <>

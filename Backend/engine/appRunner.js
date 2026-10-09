@@ -35,6 +35,7 @@ import { editData } from './dataEditor.js';
 import { needsUpgrade, upgradeInstructions, INSTRUCTIONS_VERSION, agentLists } from './agentBrief.js';
 import { creditAllowance } from '../billing/gate.js';
 import { ingestRows } from './ingest.js';
+import { aboutUser, needsAboutYou } from './userMemory.js';
 
 // Legacy: the pre-credits free-run allowance, still reported by GET /apps/usage.
 export const FREE_RUNS_PER_MONTH = parseInt(process.env.APP_FREE_RUNS_PER_MONTH) || 50;
@@ -431,6 +432,19 @@ async function applyAgentRows(instanceId, rows) {
  * last email). Returns { collection, label, rows, total }.
  */
 export const EACH_MAX = 100;
+/** "Maya Eshwaran" and "Maya Eashwaran": the same person, a letter or two apart in each word. */
+function sameName(a, b) {
+  const wa = String(a || '').toLowerCase().split(/\s+/).filter(Boolean), wb = String(b || '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!wa.length || wa.length !== wb.length) return false;
+  const dist = (x, y) => {
+    const d = Array.from({ length: x.length + 1 }, (_, i) => [i, ...Array(y.length).fill(0)]);
+    for (let j = 1; j <= y.length; j++) d[0][j] = j;
+    for (let i = 1; i <= x.length; i++) for (let j = 1; j <= y.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1));
+    return d[x.length][y.length];
+  };
+  return wa.every((w, i) => dist(w, wb[i]) <= (w.length > 5 ? 2 : 1));
+}
+
 export function eachRows(inst, each, args = '') {
   const col = inst.collections?.[each?.collection];
   if (!col) return null;
@@ -443,7 +457,9 @@ export function eachRows(inst, each, args = '') {
       if (want && norm(row[f]) !== want) return false;   // no argument given: no filter
     }
     for (const [f, skip] of Object.entries(each.unless || {})) {
-      if ((Array.isArray(skip) ? skip : [skip]).map(norm).includes(norm(row[f]))) return false;
+      // A list's first status is where new rows start ("To Contact"): skipping it would skip everything.
+      const start = norm(col.options?.[f]?.[0]);
+      if ((Array.isArray(skip) ? skip : [skip]).map(norm).filter(v => v !== start).includes(norm(row[f]))) return false;
     }
     if (each.due?.field) {
       const at = Date.parse(String(row[each.due.field] || '').slice(0, 10));
@@ -451,6 +467,17 @@ export function eachRows(inst, each, args = '') {
     }
     return each.when ? rowMatches(row, each.when) : true;
   });
+  // Named one row instead ("/draft Maya Eshwaran", "/draft Stripe"): do it for that one,
+  // even if it's marked done, since naming it is asking for it.
+  const named = norm(parts[0]);
+  if (!rows.length && named) {
+    const all = inst.data?.[each.collection] || [];
+    const first = col.fields[0];
+    const exact = all.filter(r => Object.values(r).some(v => norm(v) === named));
+    const loose = exact.length ? exact
+      : all.filter(r => norm(r[first]) && (norm(r[first]).includes(named) || named.includes(norm(r[first])) || sameName(r[first], named)));
+    return { collection: each.collection, label: col.label, rows: loose.slice(0, EACH_MAX), total: loose.length };
+  }
   return { collection: each.collection, label: col.label, rows: rows.slice(0, EACH_MAX), total: rows.length };
 }
 
@@ -492,6 +519,11 @@ export async function runAgent(inst, agentKey, { request, command = null, args =
   }
   const allowance = await checkAllowance(inst.uid);
   if (!allowance.ok) throw Object.assign(new Error(allowance.error), { status: 402, requiresPayment: true });
+  // Writing as them (outreach, applications) needs to know who they are: ask first, never a generic email.
+  const missing = await needsAboutYou(inst.uid, agent).catch(() => []);
+  if (missing.length) {
+    throw Object.assign(new Error(`${agent.name} writes as you, so it needs to know about you first: ${missing.map(m => m.ask.toLowerCase()).join(', ')}.`), { status: 428, expose: true, needsProfile: missing });
+  }
 
   const now = new Date().toISOString();
   const output = {
@@ -542,6 +574,8 @@ export async function runAgent(inst, agentKey, { request, command = null, args =
       ...(agentLists(inst, agent).length ? { yourLists: agentLists(inst, agent).map(k => `${inst.collections[k].label} = appData.${k} (${(inst.data?.[k] || []).length} rows now)`).join('; ') } : {}),
       ...(file ? { file: file.name, fileKind: file.uploadLabel, ...(file.ref ? { fileBelongsTo: file.ref } : {}) } : {}),
       ...(goalView(inst) ? { goal: goalLine(goalView(inst)) } : {}),
+      // Who they are, across every app (engine/userMemory.js): write as them, from their real background.
+      ...(await aboutUser(inst.uid).then(t => (t ? { aboutUser: `The person you work for. These are the ONLY facts you know about them:\n${t}\nNever claim any skill, project, experience, company or achievement of theirs that isn't listed here, not even a plausible one. Where a message would be stronger with more about them, keep it short and true, and ask them (an upload block for their resume) for the rest.` } : {})).catch(() => ({}))),
       // Facts this agent always gets right (its memory: a supplier's email, a cut-off time).
       ...((agent.facts || []).some(f => f.value) ? { remembers: agent.facts.filter(f => f.value).map(f => `${f.label}: ${f.value}`).join('\n') } : {}),
       ...(focus ? { focus: `Work only on ${focus.label}${focus.description ? ` (${focus.description})` : ''}${focus.subcategories.length ? `, including ${focus.subcategories.join(', ')}` : ''}. Its data: ${JSON.stringify(focus.rows).slice(0, 5000)}` } : {}),

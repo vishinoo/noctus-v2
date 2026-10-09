@@ -31,6 +31,7 @@ import { startAppScheduler } from './engine/appScheduler.js';
 import { loopTap, loopRoutes, startLoops } from './routes/loop.js';
 import { financeRoutes } from './routes/finance.js';
 import { recordRoutes } from './routes/records.js';
+import { memoryRoutes } from './routes/memory.js';
 import { learningTap, startLearning } from './learning/index.js';
 import { learningRoutes } from './routes/learning.js';
 import { peopleRoutes } from './routes/people.js';
@@ -144,6 +145,8 @@ app.use('/api/apps', loopRoutes);
 app.use('/api/apps', financeRoutes);
 // Paste a link and it becomes a row (routes/records.js).
 app.use('/api/apps', recordRoutes);
+// What Noctus knows about the person, across apps (routes/memory.js).
+app.use('/api/apps', memoryRoutes);
 app.use('/api/apps', appRoutes);
 app.use('/api/learning', learningRoutes);
 app.use('/api/people', peopleRoutes);

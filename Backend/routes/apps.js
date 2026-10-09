@@ -86,6 +86,7 @@ import { editDashboard, classifyUpload, detectRef, linkTargets } from '../engine
 import { compileBrief, describeAgent, reviseBrief, mergeFacts, linkLists, listByName, MAX_REFS, MAX_FACTS } from '../engine/agentBrief.js';
 import { pageBlocks, pageUrl } from './pages.js';
 import { editData } from '../engine/dataEditor.js';
+import { rememberFrom } from '../engine/userMemory.js';
 
 export const appRoutes = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
@@ -99,7 +100,7 @@ function send(res, err) {
   const status = err.status || 500;
   if (status >= 500) console.error('[apps] error:', err);
   // `expose` marks a 5xx whose message is safe and useful to show ("The AI is busy…").
-  res.status(status).json({ error: status >= 500 && !err.expose ? 'Something went wrong.' : err.message, requiresPayment: err.requiresPayment || undefined, notConnected: err.notConnected || undefined });
+  res.status(status).json({ error: status >= 500 && !err.expose ? 'Something went wrong.' : err.message, requiresPayment: err.requiresPayment || undefined, notConnected: err.notConnected || undefined, needsProfile: err.needsProfile || undefined });
 }
 const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch(err => send(res, err));
 const notFound = () => Object.assign(new Error('Not found'), { status: 404 });
@@ -942,6 +943,8 @@ appRoutes.post('/:id/files', verifyToken, upload.single('file'), wrap(async (req
     if (text.trim()) {
       meta.memoryKey = `__file__:${meta.id}:${meta.name}`;
       await putKnowledge(inst, appMemoryId(inst.instanceId), meta.memoryKey, text);
+      // A resume or bio teaches Noctus about the person, for every app (engine/userMemory.js).
+      if (/resume|r[ée]sum[ée]|\bcv\b|bio|about me|linkedin/i.test(`${originalname} ${kind.label}`)) rememberFrom(inst.uid, text, 'resume').catch(() => {});
       meta.hasText = true;
       meta.chars = text.length;
     } else if (!meta.note) meta.note = readError || 'No readable text (it may be a scanned image).';

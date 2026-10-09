@@ -20,6 +20,7 @@ import { getAppInstance, putAppInstance, listAppInstances, getAppOutput } from '
 import { loopOf, reviewGoal, scheduleReview, isReviewing, decideChange, answerAsk, dismissAsk, startGoalLoop } from '../engine/goalLoop.js';
 import { planAndRun, startJob, jobsOf, cancelJob } from '../engine/worker.js';
 import { creditAllowance } from '../billing/gate.js';
+import { rememberFrom } from '../engine/userMemory.js';
 import { instanceView, upgradeInstance, createAgent, applyBrief } from './apps.js';
 
 export const loopRoutes = Router();
@@ -178,6 +179,8 @@ loopRoutes.post('/indy/run', verifyToken, async (req, res) => {
       where: [ctx.where, ctx.agent && `the agent ${ctx.agent}`].filter(Boolean).join(', ') || null,
       openOutput: openOutput?.instanceId === current?.instanceId ? openOutput : null, history,
     }, message, emit);
+    // What they said about themselves is remembered for every app (engine/userMemory.js).
+    rememberFrom(req.user.uid, message, 'you').catch(() => {});
   } catch (e) {
     console.warn('[indy] run failed:', e.message);
     emit({ type: 'error', status: e.status || 500, message: e.expose || (e.status && e.status < 500) ? e.message : 'Indy hit a problem with that. Try again.' });

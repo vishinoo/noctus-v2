@@ -121,6 +121,7 @@ export default function Indy() {
     if (e.type === 'thinking') patchRun(id, m => ({ ...m, thinking: [...m.thinking, e.text] }));
     else if (e.type === 'plan') patchRun(id, m => ({ ...m, tasks: e.tasks.map((t, i) => ({ ...(m.tasks[i] || {}), title: t.title, status: m.tasks[i]?.status || t.status })) }));
     else if (e.type === 'task') {
+      if (e.needsProfile) window.dispatchEvent(new CustomEvent('v2:needs-profile', { detail: { missing: e.needsProfile } }));
       patchRun(id, m => ({ ...m, started: true, tasks: m.tasks.map((t, i) => (i === e.i ? { ...t, status: e.status, note: e.note || t.note, evidence: e.evidence || t.evidence, outputId: e.outputId || t.outputId, instanceId: e.instanceId || t.instanceId } : t)) }));
     } else if (e.type === 'view') {
       // The open app redraws as each step changes it.

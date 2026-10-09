@@ -368,10 +368,11 @@ export async function planAndRun(env, task, onEvent = () => {}) {
       onEvent({ type: 'task', i, status: 'running' });
       let r;
       try { r = await doTask(env, t); }
-      catch (e) { r = { ok: false, note: e.status && e.status < 500 || e.expose ? clip(e.message, 160) : 'That step hit a problem.' }; console.warn('[worker] step failed:', t.tool, e.message); }
-      t.status = r.ok ? 'done' : 'failed';
+      catch (e) { r = { ok: false, blocked: e.status === 428, needsProfile: e.needsProfile || null, note: e.status && e.status < 500 || e.expose ? clip(e.message, 160) : 'That step hit a problem.' }; console.warn('[worker] step failed:', t.tool, e.message); }
+      // Needs something only the user can give (who they are, a file): blocked on them, not failed.
+      t.status = r.ok ? 'done' : r.blocked ? 'blocked' : 'failed';
       t.note = r.note; t.result = r.result || r.note; t.outputId = r.outputId || null;
-      onEvent({ type: 'task', i, status: t.status, note: r.note, outputId: r.outputId || null, instanceId: r.instanceId || null });
+      onEvent({ type: 'task', i, status: t.status, note: r.note, outputId: r.outputId || null, instanceId: r.instanceId || null, ...(r.needsProfile ? { needsProfile: r.needsProfile } : {}) });
       if (r.client) onEvent({ type: 'client', action: r.client });
       if (r.instanceId) {
         touched.add(r.instanceId);

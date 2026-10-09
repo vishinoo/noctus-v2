@@ -16,6 +16,11 @@ async function call(p) {
     e.notConnected = !!err.response?.data?.notConnected;
     e.requiresCredits = !!err.response?.data?.requiresCredits;
     e.planLimit = !!err.response?.data?.planLimit;
+    // An agent that writes as the user needs to know who they are: the shell opens the form (components/AboutYou.jsx).
+    if (err.response?.data?.needsProfile) {
+      e.needsProfile = err.response.data.needsProfile;
+      window.dispatchEvent(new CustomEvent('v2:needs-profile', { detail: { missing: e.needsProfile } }));
+    }
     throw e;
   }
 }
