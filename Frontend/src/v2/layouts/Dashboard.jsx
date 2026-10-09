@@ -19,6 +19,7 @@ import { FieldInput, useFieldSpecs, toStored, initialValue } from '../lib/fields
 import { LAYOUTS, Panel, Kpis, CmdBtn, Empty, Board } from './index.jsx';
 import { trackWidget } from '../lib/track.js';
 import MissionPanel from '../components/MissionPanel.jsx';
+import RecordPage from '../components/RecordPage.jsx';
 import { WatchlistW, PositionsW, StatementW, PriceChartW, TrendW } from './FinanceWidgets.jsx';
 
 // ── values ────────────────────────────────────────────────────────────────────
@@ -149,7 +150,35 @@ function AddRow({ fields, specs, listBase, onAdd, onClose }) {
   );
 }
 
-function TableW({ w, fit, inst, run, setRows }) {
+const urlFieldOf = (col) => col.fields.find(f => col.types?.[f] === 'url') || col.fields.find(f => /^(link|url|listing|posting|website|page)(_?(url|link))?$/i.test(f));
+
+/** Paste a link and it becomes a row: the page is read and the fields filled (Backend/routes/records.js). */
+function PasteLink({ inst, collection }) {
+  const [url, setUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+  const add = async (u) => {
+    const link = String(u || '').trim();
+    if (!/^https?:\/\//.test(link) || busy) return;
+    setBusy(true);
+    try {
+      const r = await appsApi.fromLink(inst.instanceId, collection, link);
+      sendToApp({ type: 'view', view: r, keepMode: true });
+      toast.success(r.read ? 'Added from the link' : 'Added (the page couldn’t be read, so fill in the rest)');
+      setUrl('');
+    } catch (e) { toast.error(e.message); }
+    finally { setBusy(false); }
+  };
+  return (
+    <form className="pastel" onSubmit={e => { e.preventDefault(); add(url); }}>
+      <Icon name="link" size={14} />
+      <input className="field" value={url} placeholder="Paste a link to add it" aria-label="Paste a link to add it"
+        onChange={e => setUrl(e.target.value)} onPaste={e => { const t = e.clipboardData.getData('text'); if (/^https?:\/\//.test(t.trim())) { e.preventDefault(); setUrl(t.trim()); add(t); } }} />
+      {busy ? <span className="spin" /> : url && <button className="btn acc sm">Add</button>}
+    </form>
+  );
+}
+
+function TableW({ w, fit, inst, run, setRows, openRecord }) {
   const rows = inst.data?.[w.collection] || [];
   const col = inst.collections[w.collection];
   const cols = (w.columns?.length ? w.columns : col.fields).slice(0, TABLE_COLS[fit] || 7);
@@ -163,12 +192,16 @@ function TableW({ w, fit, inst, run, setRows }) {
   return (
     <Panel title={w.title || col.label} right={<div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><small>{rows.length}</small>
       {w.editable !== false && !adding && <button className="btn g sm" onClick={() => setAdding(true)}><Icon name="plus" />Add</button>}</div>}>
+      {w.editable !== false && urlFieldOf(col) && <PasteLink inst={inst} collection={w.collection} />}
       {adding && <AddRow fields={col.fields} specs={specs} listBase={listBase} onAdd={r => setRows(w.collection, [...rows, r])} onClose={() => setAdding(false)} />}
       {rows.length ? (
         <div className="tscroll"><table className="tbl"><thead><tr>{cols.map(f => <th key={f}>{label(f)}</th>)}<th /></tr></thead>
           <tbody>{rows.map((r, i) => (
             <tr key={i}>
-              {cols.map((f, ci) => <td key={f} className={`${ci === 0 ? 'b ' : ''}${isCompact(types[f], f) ? 'nw' : tags.has(f) ? '' : 'tx'}`}>{w.editable !== false ? <EditableCell value={r[f]} type={types[f]} tag={tags.has(f) || specs[f]?.kind === 'choice'} spec={specs[f]} label={label(f)} listId={`${listBase}-${f}`} onSave={v => save(i, f, v)} /> : <span className="cellv"><Cell v={r[f]} type={types[f]} tag={tags.has(f)} /></span>}</td>)}
+              {cols.map((f, ci) => <td key={f} className={`${ci === 0 ? 'b ' : ''}${isCompact(types[f], f) ? 'nw' : tags.has(f) ? '' : 'tx'}`}>{ci === 0 && openRecord ? (
+                // The item's name opens its own page (its contacts, files, actions).
+                <button className="rp-open" onClick={() => openRecord(w.collection, i)} title="Open">{String(r[f] ?? '') || 'Untitled'}<Icon name="chev" size={12} /></button>
+              ) : w.editable !== false ? <EditableCell value={r[f]} type={types[f]} tag={tags.has(f) || specs[f]?.kind === 'choice'} spec={specs[f]} label={label(f)} listId={`${listBase}-${f}`} onSave={v => save(i, f, v)} /> : <span className="cellv"><Cell v={r[f]} type={types[f]} tag={tags.has(f)} /></span>}</td>)}
               <td className="ract">
                 {w.rowCommand && <RowCmd rc={w.rowCommand} row={r} run={run} />}
                 {w.editable !== false && <button className="btn g sm" onClick={() => remove(i)} aria-label="Delete row"><Icon name="x" /></button>}
@@ -186,13 +219,13 @@ const RowCmd = ({ rc, row, run }) => (
   </button>
 );
 
-function ListW({ w, inst, run }) {
+function ListW({ w, inst, run, openRecord }) {
   const rows = inst.data?.[w.collection] || [];
   const types = inst.collections[w.collection].types || {};
   return (
     <Panel title={w.title || inst.collections[w.collection].label} right={<small>{rows.length}</small>}>
       <div className="pb">{rows.length ? rows.slice(-12).reverse().map((r, i) => (
-        <div className="li lw" key={i}>
+        <div className={`li lw${openRecord ? ' clk' : ''}`} key={i} onClick={() => openRecord?.(w.collection, rows.indexOf(r))}>
           <div className="grow"><div className="t">{fmt(r[w.primary], types[w.primary])}</div>
             {(w.secondary || w.badge) && <div className="m">{w.secondary && <span className="sec">{fmt(r[w.secondary], types[w.secondary])}</span>}{w.badge && r[w.badge] !== '' && r[w.badge] != null && <Cell v={r[w.badge]} type={types[w.badge]} tag />}</div>}</div>
           {w.rowCommand && <RowCmd rc={w.rowCommand} row={r} run={run} />}
@@ -201,7 +234,7 @@ function ListW({ w, inst, run }) {
   );
 }
 
-function BoardW({ w, inst, setRows }) {
+function BoardW({ w, inst, setRows, openRecord }) {
   const rows = inst.data?.[w.collection] || [];
   const col = inst.collections[w.collection];
   // The widget's lanes, plus any value rows actually have, so no card is hidden.
@@ -223,7 +256,7 @@ function BoardW({ w, inst, setRows }) {
             // A title, one quiet line of details, then the coloured tags together.
             const plain = show.slice(1).filter(f => !tags.has(f) && r[f] !== '' && r[f] != null).map(f => fmt(r[f], types[f]));
             const chips = show.slice(1).filter(f => tags.has(f) && r[f] !== '' && r[f] != null);
-            return <><div className="t">{fmt(r[show[0]], types[show[0]])}</div>
+            return <><div className="t">{openRecord ? <button className="rp-open" onClick={() => openRecord(w.collection, rows.indexOf(r))}>{fmt(r[show[0]], types[show[0]])}</button> : fmt(r[show[0]], types[show[0]])}</div>
               {plain.length > 0 && <div className="m">{plain.join(' · ')}</div>}
               {chips.length > 0 && <div className="kt">{chips.map(f => <Cell key={f} v={r[f]} tag />)}</div>}</>;
           }} />
@@ -730,13 +763,16 @@ function Widget(props) {
 }
 
 export default function Dashboard({ inst, outputs, run, setRows, editing, onChange, onOpen, onMoveFile }) {
-  // A goal's mission panel already shows what Noctus is doing, so the separate panel would repeat it.
+  // What Noctus is doing lives in the Activity feed beside the dashboard, so the old panel would repeat it.
   const all = inst.dashboard || [];
-  const widgets = !editing && inst.goal && all.some(w => w.type === 'goal') ? all.filter(w => w.type !== 'now') : all;
+  const widgets = editing ? all : all.filter(w => w.type !== 'now');
   const move = (i, d) => { const next = [...widgets]; const [x] = next.splice(i, 1); next.splice(i + d, 0, x); onChange(next); };
   const resize = (i, d) => onChange(widgets.map((w, j) => j === i ? { ...w, cols: colsOf(w) + d } : w));
   const remove = (i) => onChange(widgets.filter((_, j) => j !== i));
-  const props = useMemo(() => ({ inst, outputs, run, setRows, onOpen, onMoveFile }), [inst, outputs, run, setRows, onOpen, onMoveFile]);
+  // The item whose page is open (components/RecordPage.jsx).
+  const [rec, setRec] = useState(null);
+  const openRecord = React.useCallback((collection, index) => { if (index >= 0) setRec({ collection, index }); }, []);
+  const props = useMemo(() => ({ inst, outputs, run, setRows, onOpen, onMoveFile, openRecord: editing ? null : openRecord }), [inst, outputs, run, setRows, onOpen, onMoveFile, openRecord, editing]);
   const gridRef = useRef(null);
   const { width, n } = useGrid(gridRef);
   // How much a tile can hold, in quarter-dashboard units of about 200px, from its real width.
@@ -766,6 +802,7 @@ export default function Dashboard({ inst, outputs, run, setRows, editing, onChan
           <Widget w={w} fit={fitOf(spans[i])} {...props} />
         </div>
       ))}
+      {rec && <RecordPage inst={inst} collection={rec.collection} index={rec.index} outputs={outputs} setRows={setRows} run={run} onOpen={(id) => { setRec(null); onOpen?.(id); }} onClose={() => setRec(null)} />}
     </div>
   );
 }
