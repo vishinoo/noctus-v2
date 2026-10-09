@@ -47,7 +47,8 @@ export function childLists(inst, key) {
 function itemCommands(inst, key) {
   const parent = inst.collections[key];
   const words = [singular(key), singular(parent.label), flat(parent.fields[0])];
-  return (inst.commands || []).filter(c => c.agent && !c.hidden && !c.each).filter(c => {
+  // Batch commands count too: "/draft <position>" writes to every contact of this listing.
+  return (inst.commands || []).filter(c => c.agent && !c.hidden).filter(c => {
     const args = String(c.args || '').toLowerCase().match(/<([^>]+)>/g) || [];
     return args.length >= 1 && args.length <= 2 && args.some(a => words.some(w => w && singular(a.replace(/[<>]/g, '')).includes(w)));
   }).slice(0, 4);

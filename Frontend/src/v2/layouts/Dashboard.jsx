@@ -772,7 +772,7 @@ export default function Dashboard({ inst, outputs, run, setRows, editing, onChan
   // A number the mission panel already shows as a ring isn't repeated in a KPI row.
   const metricWords = (inst.goal ? inst.mission?.metrics || [] : []).map(m => keyWords(m.label));
   const dupe = (label) => metricWords.some(ws => keyWords(label).some(w => ws.includes(w)));
-  const widgets = editing ? all : all.filter(w => w.type !== 'now').map(w => (w.type === 'kpis' && metricWords.length ? { ...w, items: w.items.filter(k => !dupe(k.label)) } : w)).filter(w => w.type !== 'kpis' || w.items.length);
+  const widgets = editing ? all : all.filter(w => w.type !== 'now').map(w => (w.type === 'kpis' && metricWords.length ? { ...w, items: w.items.filter(k => !dupe(k.label)) } : w)).filter(w => w.type !== 'kpis' || w.items.length > 1 || !metricWords.length);
   const move = (i, d) => { const next = [...widgets]; const [x] = next.splice(i, 1); next.splice(i + d, 0, x); onChange(next); };
   const resize = (i, d) => onChange(widgets.map((w, j) => j === i ? { ...w, cols: colsOf(w) + d } : w));
   const remove = (i) => onChange(widgets.filter((_, j) => j !== i));
