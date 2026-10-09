@@ -109,7 +109,7 @@ BREVITY (it's read at a glance on a dashboard, so every word must earn its place
 - trajectory.summary ≤ 12 words with the key number; bottleneck.title ≤ 6 words, bottleneck.why ≤ 15 words.
 - next.title ≤ 8 words, an action ("Email 3 analysts at RBC"); next.why ≤ 12 words; at most 3 steps, each ≤ 10 words.
 - milestone notes ≤ 10 words; assessment notes ≤ 10 words; evidence ≤ 3 items, each ≤ 14 words.
-- Plain words, no jargon, no restating the goal.
+- Plain words, no jargon, no restating the goal. Steps say what to do, never a slash command (the Start button runs the command); "paste the posting link" beats "use /add-listing".
 
 Rules:
 - 2 to 5 assessment items: the few drivers that decide THIS goal (for a tournament: conditioning, explosiveness, skill, recovery; for MRR: leads, conversion, ARPU). Score how strong they are on that driver right now, 0-10, from evidence — not how much of the plan is done. null when there's no data, and say what's missing.

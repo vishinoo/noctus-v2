@@ -496,6 +496,9 @@ function readmeFor(inst, text, mission = null) {
     + (inst.uploads?.length ? `\n\n## What to upload\n${inst.uploads.map(u => `- **${u.label}** (${u.exts.join(', ')}): ${u.to}`).join('\n')}` : '');
 }
 
+/** Does the request name a time ("by March", "in 12 weeks", "Dec 12", "this summer", "2027")? */
+const mentionsTime = (t) => /\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)\b|\bmay \d|\b\d{1,2}[/-]\d{1,2}\b|\b20\d\d\b|\b(by|before|until|within|in) (the )?(next )?\d*\s*(day|week|month|year|summer|fall|autumn|winter|spring|semester|term)s?\b|\b(this|next) (week|month|summer|fall|winter|spring|semester|term|year)\b|\b(tomorrow|deadline|due)\b/i.test(String(t || ''));
+
 // Added on the second try, after a reply that was cut off or didn't parse.
 const COMPACT = '\n\nKeep the JSON compact: at most 2 collections, 3 agents with instructions of 2-4 sentences, 6 commands and 8 widgets. Return only the JSON object.';
 
@@ -571,6 +574,8 @@ export async function buildAppFromDescription(uid, prompt, { timezone } = {}) {
   inst.basedOn = null;
   // Every app pursues something: a goal with a date, or an ongoing problem kept under control.
   const goal = cleanGoal(spec.goal, inst) || cleanGoal(goalFromMission(mission), inst);
+  // A date only when they gave one: an invented deadline adds a countdown and a daily brief nobody asked for.
+  if (goal?.date && !mentionsTime(text)) delete goal.date;
   if (goal) inst.goal = goal;
   if (mission) inst.mission = { ...mission, forGoal: goal?.title || null };
   inst.data = cleanStarter(spec.starter, collections);

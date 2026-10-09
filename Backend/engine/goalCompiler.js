@@ -32,6 +32,8 @@ const SYSTEM = `You compile what someone wants into the mission a world-class te
  "lists": ["<the data the system keeps, with its key fields, e.g. Workouts (date, type, minutes, effort)>"],
  "inputs": ["<what they can upload or connect, e.g. Strava export, syllabus PDF, Shopify>"]}
 Rules:
+- The outcome is the person's real-world result, never building or setting up the app itself: no "design the schema", "build the tracker", "launch the app", "test the workflow" milestones or metrics. For a tool ("a tracker where I can…"), the outcome is what they use it for (an internship offer), the metrics are their activity and results in it (listings tracked, emails sent, replies, offers), and the milestones are steps in their own work (first 10 listings with contacts, first outreach wave sent, first interview).
+- "deadline": only a date they gave or one that's certain (an exam date they named); otherwise null. Never invent one.
 - Size: a request for a tool ("a tracker where I can…") gets 2-3 milestones and 3-6 jobs; only an ambitious outcome gets the full range. Short words everywhere: titles ≤ 6 words, done_when ≤ 12 words.
 - 2-4 metrics that decide it, measurable from data the system keeps (count rows, sum a field, a logged test result). Leading ones (applications sent, sessions done) and the result (offers, vertical jump). Targets realistic for the deadline.
 - 3-7 milestones in order, spread to the deadline (dates from today; none past it). Each "done_when" is something the system can see in its lists or results. An ongoing problem's milestones are the system getting under control (baseline measured, first automation live, a week with no stockouts).
@@ -42,6 +44,8 @@ Rules:
 const s = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const STAGES = ['research', 'plan', 'execute', 'build', 'monitor'];
+// Setting up the app itself is never part of the mission (the app already exists when it runs).
+const SETUP = /\b(schema|ui mock ?up|wireframe|(design|build|create|set ?up|configure|launch|test) (the |a |your )?(tracker|app|system|dashboard|workflow|database|template)|define (the )?(tracker|fields|columns))\b/i;
 
 function safeJson(text) {
   try { return JSON.parse(String(text || '').match(/\{[\s\S]*\}/)?.[0] || 'null'); } catch { return null; }
@@ -54,10 +58,10 @@ export function cleanMission(m, today) {
   const date = (d) => (ISO.test(d || '') && d >= today && (!deadline || d <= deadline) ? d : null);
   return {
     outcome: s(m.outcome, 200), deadline, objective: s(m.objective, 240),
-    metrics: (Array.isArray(m.metrics) ? m.metrics : []).slice(0, 4).filter(x => x?.label && Number.isFinite(Number(x.target)))
+    metrics: (Array.isArray(m.metrics) ? m.metrics : []).slice(0, 4).filter(x => x?.label && Number.isFinite(Number(x.target)) && Number(x.target) > 0 && !SETUP.test(x.label))
       .map((x, i) => ({ key: s(x.key, 40).toLowerCase().replace(/[^a-z0-9_]/g, '_') || `metric_${i + 1}`, label: s(x.label, 50), target: Number(x.target), unit: s(x.unit, 16), direction: x.direction === 'down' ? 'down' : 'up', how: s(x.how, 160) })),
     constraints: (Array.isArray(m.constraints) ? m.constraints : []).slice(0, 5).map(x => s(x, 140)).filter(Boolean),
-    milestones: (Array.isArray(m.milestones) ? m.milestones : []).slice(0, 7).filter(x => x?.title)
+    milestones: (Array.isArray(m.milestones) ? m.milestones : []).filter(x => x?.title && !SETUP.test(x.title)).slice(0, 7)
       .map((x, i) => ({ id: `m${i + 1}`, title: s(x.title, 80), by: date(x.by), done_when: s(x.done_when, 180), stage: STAGES.includes(x.stage) ? x.stage : 'execute' })),
     resources: { have: (m.resources?.have || []).slice(0, 6).map(x => s(x, 100)).filter(Boolean), need: (m.resources?.need || []).slice(0, 6).map(x => s(x, 100)).filter(Boolean) },
     risks: (Array.isArray(m.risks) ? m.risks : []).slice(0, 4).filter(x => x?.risk).map(x => ({ risk: s(x.risk, 140), counter: s(x.counter, 160) })),

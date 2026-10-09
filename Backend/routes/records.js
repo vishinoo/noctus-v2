@@ -79,6 +79,9 @@ recordRoutes.post('/:id/from-link', verifyToken, async (req, res) => {
     if (cf && !String(row[cf] || '').trim() && company) row[cf] = company;
     const first = col.fields[0];
     if (!String(row[first] || '').trim() && first !== uf) row[first] = company || new URL(url).hostname.replace(/^www\./, '');
+    // "Date added": today.
+    const added = col.fields.find(f => /^(date_?added|added(_on|_at)?|created(_on|_at)?|saved(_on|_at)?|date_?saved)$/i.test(f));
+    if (added && !row[added]) row[added] = new Date().toLocaleDateString('en-CA', { timeZone: inst.timezone || 'UTC' });
     const sf = statusField(col);
     if (sf && !row[sf] && col.options?.[sf]?.length) row[sf] = col.options[sf][0];
 

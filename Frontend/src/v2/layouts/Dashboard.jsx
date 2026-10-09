@@ -224,6 +224,7 @@ function ListW({ w, inst, run, openRecord }) {
   const types = inst.collections[w.collection].types || {};
   return (
     <Panel title={w.title || inst.collections[w.collection].label} right={<small>{rows.length}</small>}>
+      {openRecord && urlFieldOf(inst.collections[w.collection]) && <PasteLink inst={inst} collection={w.collection} />}
       <div className="pb">{rows.length ? rows.slice(-12).reverse().map((r, i) => (
         <div className={`li lw${openRecord ? ' clk' : ''}`} key={i} onClick={() => openRecord?.(w.collection, rows.indexOf(r))}>
           <div className="grow"><div className="t">{fmt(r[w.primary], types[w.primary])}</div>
@@ -245,9 +246,10 @@ function BoardW({ w, inst, setRows, openRecord }) {
   // On a card: the two leading fields, then status-like fields (urgency), then a date.
   const rest = col.fields.filter(f => f !== w.groupBy);
   const show = [...new Set([...rest.slice(0, 2), ...rest.filter(f => tags.has(f)), ...rest.filter(f => types[f] === 'date' || /date|due/i.test(f))])].slice(0, 4);
-  if (!lanes.length) return <Panel title={w.title || col.label}><Empty>Nothing to show yet.</Empty></Panel>;
+  if (!lanes.length) return <Panel title={w.title || col.label}>{openRecord && urlFieldOf(col) && <PasteLink inst={inst} collection={w.collection} />}<Empty>Nothing to show yet.</Empty></Panel>;
   return (
     <Panel title={w.title || col.label} right={<small>{rows.length}</small>}>
+      {openRecord && urlFieldOf(col) && <PasteLink inst={inst} collection={w.collection} />}
       <div className="pb">
         <Board rows={rows} stages={lanes} stageField={w.groupBy}
           onMove={(i, lane) => setRows(w.collection, rows.map((r, j) => j === i ? { ...r, [w.groupBy]: lane } : r))}
@@ -490,9 +492,9 @@ function GoalW({ w, inst, outputs, run, onOpen }) {
   return (
     <div className="goal-wrap">
     <div className="goal-w">
-      <div className="gcount">
+      {left !== null && <div className="gcount">
         {left === null ? <b><Icon name="target" /></b> : left > 0 ? <><b>{left > 21 ? Math.round(left / 7) : left}</b><span>{left > 21 ? 'weeks to go' : left === 1 ? 'day to go' : 'days to go'}</span></> : left === 0 ? <><b>Today</b><span>is the day</span></> : <><b>Done</b><span>{-left} days ago</span></>}
-      </div>
+      </div>}
       <div className="grow gmid">
         <div className="gk">Goal{when && ` · ${when}`}</div>
         <div className="gt">{g.title}</div>
@@ -676,6 +678,8 @@ const SIZES = {
   positions: [2, 4], statement: [2, 4], watchlist: [2, 4], pricechart: [2, 4], trend: [2, 4],
 };
 const colsOf = (w) => w.cols || (w.span === 1 ? 2 : 4);
+// The words that say what a number counts ("Positions tracked" → position), for spotting repeats.
+const keyWords = (s) => String(s || '').toLowerCase().split(/[^a-z]+/).filter(w => w.length > 3 && !['total', 'count', 'this', 'week', 'month', 'sent', 'tracked', 'logged', 'scheduled', 'received', 'identified', 'number'].includes(w)).map(w => w.replace(/(ies)$/, 'y').replace(/s$/, ''));
 
 /**
  * Each widget's span in a grid of `n` columns (4, 2 or 1: what the dashboard's
@@ -765,7 +769,10 @@ function Widget(props) {
 export default function Dashboard({ inst, outputs, run, setRows, editing, onChange, onOpen, onMoveFile }) {
   // What Noctus is doing lives in the Activity feed beside the dashboard, so the old panel would repeat it.
   const all = inst.dashboard || [];
-  const widgets = editing ? all : all.filter(w => w.type !== 'now');
+  // A number the mission panel already shows as a ring isn't repeated in a KPI row.
+  const metricWords = (inst.goal ? inst.mission?.metrics || [] : []).map(m => keyWords(m.label));
+  const dupe = (label) => metricWords.some(ws => keyWords(label).some(w => ws.includes(w)));
+  const widgets = editing ? all : all.filter(w => w.type !== 'now').map(w => (w.type === 'kpis' && metricWords.length ? { ...w, items: w.items.filter(k => !dupe(k.label)) } : w)).filter(w => w.type !== 'kpis' || w.items.length);
   const move = (i, d) => { const next = [...widgets]; const [x] = next.splice(i, 1); next.splice(i + d, 0, x); onChange(next); };
   const resize = (i, d) => onChange(widgets.map((w, j) => j === i ? { ...w, cols: colsOf(w) + d } : w));
   const remove = (i) => onChange(widgets.filter((_, j) => j !== i));

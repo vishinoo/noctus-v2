@@ -130,7 +130,7 @@ export default function RecordPage({ inst, collection, index, outputs = [], setR
           <div className="rp-acts">
             {cmds.map(c => (
               <button key={c.name} className="btn acc sm" onClick={() => run(`${c.name} ${key}`)} title={c.description}>
-                <Icon name={/email|mail|network|outreach|intro/i.test(`${c.name} ${c.description}`) ? 'mail' : 'play'} />{c.output || c.description.split(/[,.]/)[0]}
+                <Icon name={/email|mail|network|outreach|intro/i.test(`${c.name} ${c.description}`) ? 'mail' : 'play'} />{c.name.replace(/^\//, '').replace(/[-_]+/g, ' ').replace(/^\w/, x => x.toUpperCase())}
               </button>
             ))}
           </div>
