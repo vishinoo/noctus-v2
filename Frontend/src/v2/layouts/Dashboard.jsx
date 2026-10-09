@@ -238,6 +238,8 @@ function ListW({ w, inst, run, openRecord }) {
 function BoardW({ w, inst, setRows, openRecord }) {
   const rows = inst.data?.[w.collection] || [];
   const col = inst.collections[w.collection];
+  const specs = useFieldSpecs(inst, w.collection, col.fields);
+  const [adding, setAdding] = useState(false);
   // The widget's lanes, plus any value rows actually have, so no card is hidden.
   const seen = [...new Set(rows.map(r => String(r[w.groupBy] || '').trim()).filter(Boolean))];
   const lanes = [...(w.lanes || []), ...seen.filter(s => !(w.lanes || []).some(l => l.toLowerCase() === s.toLowerCase()))].slice(0, 6);
@@ -248,8 +250,10 @@ function BoardW({ w, inst, setRows, openRecord }) {
   const show = [...new Set([...rest.slice(0, 2), ...rest.filter(f => tags.has(f)), ...rest.filter(f => types[f] === 'date' || /date|due/i.test(f))])].slice(0, 4);
   if (!lanes.length) return <Panel title={w.title || col.label}>{openRecord && urlFieldOf(col) && <PasteLink inst={inst} collection={w.collection} />}<Empty>Nothing to show yet.</Empty></Panel>;
   return (
-    <Panel title={w.title || col.label} right={<small>{rows.length}</small>}>
+    <Panel title={w.title || col.label} right={<div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><small>{rows.length}</small>
+      {!adding && <button className="btn g sm" onClick={() => setAdding(true)}><Icon name="plus" />Add</button>}</div>}>
       {openRecord && urlFieldOf(col) && <PasteLink inst={inst} collection={w.collection} />}
+      {adding && <AddRow fields={col.fields} specs={specs} listBase={`dl-${w.id || w.collection}`} onAdd={r => setRows(w.collection, [...rows, r])} onClose={() => setAdding(false)} />}
       <div className="pb">
         <Board rows={rows} stages={lanes} stageField={w.groupBy}
           onMove={(i, lane) => setRows(w.collection, rows.map((r, j) => j === i ? { ...r, [w.groupBy]: lane } : r))}

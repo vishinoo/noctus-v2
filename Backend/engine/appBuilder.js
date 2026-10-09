@@ -577,7 +577,7 @@ export async function buildAppFromDescription(uid, prompt, { timezone } = {}) {
   // A date only when they gave one: an invented deadline adds a countdown and a daily brief nobody asked for.
   if (goal?.date && !mentionsTime(text)) delete goal.date;
   if (goal) inst.goal = goal;
-  if (mission) inst.mission = { ...mission, forGoal: goal?.title || null };
+  if (mission) inst.mission = { ...mission, forGoal: goal?.title || null, v: 2 };
   inst.data = cleanStarter(spec.starter, collections);
   inst.dashboard = cleanDashboard(spec.widgets, inst);
   if (inst.dashboard.length < 2) inst.dashboard = defaultDashboard(inst);

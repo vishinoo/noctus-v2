@@ -219,10 +219,6 @@ export function Board({ rows, stages, stageField, render, onMove, toneOf }) {
               <div className={`kc${drag === i ? ' dragging' : ''}`} key={i} draggable
                 onDragStart={e => { setDrag(i); e.dataTransfer.effectAllowed = 'move'; }} onDragEnd={() => { setDrag(null); setOver(null); }}>
                 {render(r, st)}
-                <select className="kmove" value="" onChange={e => e.target.value && onMove(i, e.target.value)} aria-label="Move to" title="Move to">
-                  <option value="">Move</option>
-                  {stages.filter(x => x !== st).map(x => <option key={x} value={x}>{x}</option>)}
-                </select>
               </div>
             ))}
             {!cards.length && <div className="kempty">Nothing here</div>}

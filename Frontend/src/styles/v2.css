@@ -1668,3 +1668,21 @@
 .v2 .act-n { display: flex; gap: 6px; align-items: center; font-size: 11.5px; color: var(--v-dim); }
 .v2 .act-n b { font-weight: 600; color: var(--v-sub); }
 .v2 .act-ap { display: flex; gap: 6px; align-items: center; font-size: 11.5px; color: var(--v-sub); cursor: pointer; margin-top: 2px; }
+/* Memory (components/AboutYou.jsx) */
+.v2 .mem { display: flex; flex-direction: column; gap: 6px; max-width: 720px; }
+.v2 .mem-acts { margin-bottom: 6px; }
+.v2 .mem-f { display: grid; grid-template-columns: 160px 1fr auto auto; gap: 12px; align-items: center; padding: 9px 12px; border-radius: 10px; background: var(--v-faint); font-size: 13px; }
+.v2 .mem-f .ml { font-weight: 700; color: var(--v-sub); }
+.v2 .mem-f .mv { color: var(--n-text); }
+.v2 .mem-f .ms { font-size: 11px; color: var(--v-dim); }
+.v2 .mem-add { display: grid; grid-template-columns: 160px 1fr auto; gap: 8px; margin-top: 8px; }
+@media (max-width: 640px) { .v2 .mem-f, .v2 .mem-add { grid-template-columns: 1fr; } }
+.v2 .ay-wrap { justify-content: center; align-items: center; }
+.v2 .ay { width: min(440px, calc(100vw - 32px)); background: var(--v-solid); border: 1px solid var(--n-glass-line); border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 12px; animation: v2fade .15s ease; }
+.v2 .ay-h { display: flex; gap: 12px; align-items: flex-start; }
+.v2 .ay-h > svg { width: 22px; height: 22px; color: var(--app-accent, #5b8aff); margin-top: 2px; }
+.v2 .ay-h h3 { margin: 0; font-size: 17px; font-weight: 800; color: var(--n-text); }
+.v2 .ay-h p { margin: 3px 0 0; font-size: 12.5px; color: var(--v-sub); }
+.v2 .ay-f { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--v-sub); font-weight: 600; }
+.v2 .ay-b { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+.v2 .ay-b .grow { flex: 1; }

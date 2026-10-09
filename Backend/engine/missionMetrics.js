@@ -18,13 +18,17 @@ import { chat } from '../lib/llm.js';
 import { compileGoal } from './goalCompiler.js';
 import { quotes } from '../lib/market.js';
 
-const BIND_V = 4;   // bump to re-bind every app's metrics after the binding logic changes
+const BIND_V = 4;
+const MISSION_V = 2;   // bump to re-bind every app's metrics after the binding logic changes
 const AGGS = ['count', 'sum', 'avg', 'min', 'max', 'last', 'ratio', 'market_value'];
 const WINDOWS = { all: null, '7d': 7, '30d': 30 };
 const num = (v) => { if (typeof v === 'number') return v; const n = parseFloat(String(v ?? '').replace(/[^0-9.\-]/g, '')); return Number.isFinite(n) ? n : null; };
 const todayIn = (inst) => new Date().toLocaleDateString('en-CA', { timeZone: inst.timezone || 'UTC' });
 const shapeOf = (inst) => Object.entries(inst.collections || {}).map(([k, c]) => `${k}:${c.fields.join(',')}`).join('|');
-const dateField = (col) => col.fields.find(f => col.types?.[f] === 'date') || col.fields.find(f => /^(date|day|when|logged|logged_at|created|sent|applied|entry_date)$/i.test(f));
+// When a row happened (added, logged, sent): never a deadline or a due date, which are in the future by design.
+const FUTURE = /deadline|due|target|until|expir|end_?date|close/i;
+const dateField = (col) => col.fields.find(f => !FUTURE.test(f) && /(^date$|added|created|logged|sent|applied|entry|^day$|when)/i.test(f))
+  || col.fields.find(f => col.types?.[f] === 'date' && !FUTURE.test(f));
 
 function safeJson(text) {
   try { return JSON.parse(String(text || '').match(/\{[\s\S]*\}/)?.[0] || 'null'); } catch { return null; }
@@ -74,14 +78,15 @@ export async function ensureMission(inst) {
   let changed = false;
   const g = inst.goal;
   if (!g?.title) return false;
-  if (!inst.mission || inst.mission.forGoal !== g.title) {
+  // Missions compiled under older rules (setup milestones, made-up deadlines) are compiled again, once.
+  if (!inst.mission || inst.mission.forGoal !== g.title || (inst.mission.v || 1) < MISSION_V) {
     const prompt = inst.readme?.match(/## Built from\n> ([^\n]+)/)?.[1] || inst.tagline || '';
     const text = `${g.title}${g.date ? ` by ${g.date}` : ''}${g.measure ? ` (success: ${g.measure})` : ''}.${prompt ? ` In their words: ${prompt}` : ''}`;
     const context = `Lists:\n${listsBrief(inst)}\nAgents: ${(inst.agents || []).map(a => `${a.name} (${a.role})`).join('; ')}`;
     const m = await compileGoal(text, { today: todayIn(inst), context });
     if (!m) return false;
     // The goal they set stays the goal; the mission fills in the rest.
-    inst.mission = { ...m, outcome: g.title, deadline: g.date || m.deadline, forGoal: g.title };
+    inst.mission = { ...m, outcome: g.title, deadline: g.date || m.deadline, forGoal: g.title, v: MISSION_V };
     changed = true;
   }
   if (inst.mission.shape !== shapeOf(inst) || inst.mission.bindV !== BIND_V || inst.mission.metrics.some(m => m.bind === undefined)) {
