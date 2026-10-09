@@ -95,7 +95,12 @@ export function loopTap(req, res, next) {
 }
 
 loopRoutes.get('/:id/loop', verifyToken, wrap(async (req, res) => {
-  const inst = await own(req);
+  let inst = await own(req);
+  // When the user last looked (at most one write an hour): the daily pass skips apps nobody opens.
+  if (Date.now() - Date.parse(inst.loop?.seenAt || 0) > 3600e3) {
+    inst.loop = { ...loopOf(inst), seenAt: new Date().toISOString() };
+    inst = await putAppInstance(inst);
+  }
   // A goal never reviewed (or not today) gets one now, in the background.
   if (inst.goal?.title && !isReviewing(inst.instanceId) && Date.now() - Date.parse(inst.loop?.reviewedAt || 0) > 20 * 3600e3) {
     scheduleReview(inst.instanceId, req.user.uid, inst.loop?.reviewedAt ? 'daily' : 'first');

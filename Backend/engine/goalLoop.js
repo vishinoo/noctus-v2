@@ -351,6 +351,8 @@ export function startGoalLoop({ startJob, ops }) {
       const g = goalView(inst);
       if (g?.daysLeft !== undefined && g.daysLeft < -1) continue;                 // the goal is over
       if (Date.now() - Date.parse(inst.loop?.reviewedAt || 0) < DAILY) continue;
+      // Only apps someone is using: one untouched for a week isn't reviewed (or charged for) every day.
+      if (Date.now() - Date.parse(inst.loop?.seenAt || inst.createdAt || 0) > 7 * DAY) continue;
       const loop = await reviewInBackground(inst.instanceId, inst.uid, 'daily');
       const job = loop?.state?.next?.delegate;
       if (job && loop.autopilot !== false && Date.now() - Date.parse(loop.autoJobAt || 0) > DAILY) {
