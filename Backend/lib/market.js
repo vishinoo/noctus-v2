@@ -126,3 +126,87 @@ export async function history(symbol, range = '1mo') {
     return hit?.data || null;
   }
 }
+
+// ── Technicals, computed from a year of daily candles (no model guesses a number) ──
+
+const TECH = new Map();          // symbol → { at, data }
+const TECH_TTL = 30 * 60 * 1000;
+const sma = (xs, n) => (xs.length >= n ? xs.slice(-n).reduce((a, v) => a + v, 0) / n : null);
+const pctChg = (xs, n) => (xs.length > n ? ((xs.at(-1) - xs.at(-1 - n)) / xs.at(-1 - n)) * 100 : null);
+
+function rsi(closes, n = 14) {
+  if (closes.length <= n) return null;
+  let gain = 0, loss = 0;
+  for (let i = closes.length - n; i < closes.length; i++) { const d = closes[i] - closes[i - 1]; if (d > 0) gain += d; else loss -= d; }
+  if (!loss) return 100;
+  return 100 - 100 / (1 + gain / loss);
+}
+function atr(h, l, c, n = 14) {
+  if (c.length <= n) return null;
+  const tr = [];
+  for (let i = c.length - n; i < c.length; i++) tr.push(Math.max(h[i] - l[i], Math.abs(h[i] - c[i - 1]), Math.abs(l[i] - c[i - 1])));
+  return tr.reduce((a, v) => a + v, 0) / n;
+}
+
+async function daily(symbol) {
+  const s = clean(symbol);
+  const hit = TECH.get(s);
+  if (hit && Date.now() - hit.at < TECH_TTL) return hit.data;
+  try {
+    const { data } = await HTTP.get(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(s)}`, { params: { range: '1y', interval: '1d' } });
+    const r = data?.chart?.result?.[0];
+    const q = r?.indicators?.quote?.[0] || {};
+    const rows = (r?.timestamp || []).map((t, i) => ({ t, o: q.open?.[i], h: q.high?.[i], l: q.low?.[i], c: q.close?.[i], v: q.volume?.[i] })).filter(x => Number.isFinite(x.c) && Number.isFinite(x.h) && Number.isFinite(x.l));
+    const out = rows.length ? { symbol: r.meta?.symbol || s, name: r.meta?.longName || r.meta?.shortName || s, currency: r.meta?.currency || 'USD', rows } : null;
+    TECH.set(s, { at: Date.now(), data: out });
+    if (TECH.size > 300) TECH.clear();
+    return out;
+  } catch { return hit?.data || null; }
+}
+
+/**
+ * A ticker's technical picture from a year of daily candles: returns over 1d/1w/1m/3m/6m,
+ * the 20/50/200-day moving averages and where price sits against them, RSI(14), ATR(14) in
+ * $ and %, the 52-week range, volume against its 20-day average, and relative strength
+ * against SPY over 3 months. Null when there's no data.
+ */
+export async function technicals(symbol, bench = null) {
+  const d = await daily(symbol);
+  if (!d || d.rows.length < 30) return null;
+  const c = d.rows.map(x => x.c), h = d.rows.map(x => x.h), l = d.rows.map(x => x.l), v = d.rows.map(x => x.v || 0);
+  const last = c.at(-1), a = atr(h, l, c);
+  const m20 = sma(c, 20), m50 = sma(c, 50), m200 = sma(c, 200);
+  const hi = Math.max(...h), lo = Math.min(...l);
+  const vol20 = sma(v.slice(0, -1), 20);
+  const r3m = pctChg(c, 63);
+  const b = bench ? await daily(bench).catch(() => null) : null;
+  const b3m = b ? pctChg(b.rows.map(x => x.c), 63) : null;
+  return {
+    symbol: d.symbol, name: d.name, last: round(last), currency: d.currency,
+    ret: { d1: round(pctChg(c, 1)), w1: round(pctChg(c, 5)), m1: round(pctChg(c, 21)), m3: round(r3m), m6: round(pctChg(c, 126)) },
+    sma: { s20: round(m20), s50: round(m50), s200: round(m200) },
+    vsSma: { s20: m20 ? round(((last - m20) / m20) * 100) : null, s50: m50 ? round(((last - m50) / m50) * 100) : null, s200: m200 ? round(((last - m200) / m200) * 100) : null },
+    trend: m50 && m200 ? (last > m50 && m50 > m200 ? 'uptrend' : last < m50 && m50 < m200 ? 'downtrend' : 'mixed') : 'n/a',
+    rsi14: round(rsi(c), 1), atr14: round(a), atrPct: a ? round((a / last) * 100) : null,
+    high52: round(hi), low52: round(lo), fromHigh: round(((last - hi) / hi) * 100), fromLow: round(((last - lo) / lo) * 100),
+    volVsAvg: vol20 ? round(v.at(-1) / vol20, 2) : null,
+    rs3mVsSpy: r3m !== null && b3m !== null ? round(r3m - b3m) : null,
+  };
+}
+
+/** One line per ticker, for an agent to read. */
+export const techLine = (t) => `${t.symbol} (${t.name}) ${t.last} ${t.currency} | ret 1d ${t.ret.d1}% 1w ${t.ret.w1}% 1m ${t.ret.m1}% 3m ${t.ret.m3}% 6m ${t.ret.m6}% | ${t.trend}; vs SMA20 ${t.vsSma.s20}% SMA50 ${t.vsSma.s50}% SMA200 ${t.vsSma.s200}% | RSI14 ${t.rsi14} | ATR14 ${t.atr14} (${t.atrPct}%) | 52w ${t.low52}-${t.high52} (${t.fromHigh}% from high) ${t.volVsAvg !== null ? ` | vol ${t.volVsAvg}x 20d avg` : ''}${t.rs3mVsSpy !== null ? ` | RS vs SPY 3m ${t.rs3mVsSpy > 0 ? '+' : ''}${t.rs3mVsSpy}pts` : ''}`;
+
+// The tape a macro or regime call reads: indexes, rates, volatility, dollar, commodities, sectors.
+export const MARKET_BOARD = ['SPY', 'QQQ', 'IWM', 'DIA', '^VIX', 'TLT', 'IEF', 'HYG', 'UUP', 'GLD', 'USO', 'BTC-USD', 'XLK', 'XLF', 'XLE', 'XLV', 'XLY', 'XLP', 'XLI', 'XLU', 'XLB', 'XLRE', 'XLC'];
+
+/** Technicals for many tickers at once (a few in parallel), as lines; failures are skipped. */
+export async function technicalLines(symbols, { bench = 'SPY', max = 25 } = {}) {
+  const list = [...new Set(symbols.map(clean).filter(Boolean))].slice(0, max);
+  const out = [];
+  for (let i = 0; i < list.length; i += 5) {
+    const got = await Promise.all(list.slice(i, i + 5).map(s => technicals(s, s === bench ? null : bench).catch(() => null)));
+    for (const t of got) if (t) out.push(techLine(t));
+  }
+  return out;
+}

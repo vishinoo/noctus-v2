@@ -197,6 +197,19 @@ export async function runAiNode(node, context, credentials) {
     }
   }
 
+  // 0b. An expert agent (trade construction, risk, research synthesis: the builder marks them)
+  //     runs on the strongest model there is. Plans without it (Free) run on the cascade below.
+  if (node.config?.expert && process.env.GEMINI_API_KEY) {
+    const want = process.env.GEMINI_MODEL_EXPERT || 'gemini-pro-latest';
+    if (await modelFor(meterUid(), 'gemini-pro').catch(() => null)) {
+      try {
+        // A thinking model: its thinking shares the budget, so it gets room to answer after.
+        const text = await callOpenAICompat('https://generativelanguage.googleapis.com/v1beta/openai', process.env.GEMINI_API_KEY, want, prompt, 32000);
+        if (text.trim()) return { text, model: `gemini:${want}`, nodeLabel: node.label };
+      } catch (e) { console.warn(`[integrations] ${want} (expert) error, falling back:`, e.message); }
+    }
+  }
+
   let groqLimited = false;
   // A deep job (an app agent's main step) that can't fit Groq's per-minute budget with room to
   // answer goes to the roomier Gemini model first, instead of being cut off half-way.

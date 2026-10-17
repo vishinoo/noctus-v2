@@ -263,7 +263,13 @@ async function doTask(env, t) {
         })));
       if (!rows.length) return { ok: false, note: 'Nothing to add.' };
       if (inst.sampleData) { inst.data[key] = []; inst.sampleData = false; }
-      inst.data[key] = [...(inst.data[key] || []), ...rows].slice(-500);
+      // Same rule as an agent's rows: one that names an existing item (same first field) updates it.
+      const id = col.fields[0], list = [...(inst.data[key] || [])];
+      for (const r of rows) {
+        const hit = list.findIndex(x => String(x[id] ?? '').trim().toLowerCase() === String(r[id] ?? '').trim().toLowerCase() && String(r[id] ?? '').trim());
+        if (hit >= 0) list[hit] = { ...list[hit], ...Object.fromEntries(Object.entries(r).filter(([, v]) => v !== '')) }; else list.push(r);
+      }
+      inst.data[key] = list.slice(-500);
       await autofillRows(col, inst.data[key]).catch(() => 0);
       inst = await putAppInstance(inst);
       return { ok: true, instanceId, note: `Added ${rows.length} to ${col.label}`, result: `Added ${rows.length} row(s) to ${col.label}: ${JSON.stringify(inst.data[key].slice(-rows.length)).slice(0, 600)}` };

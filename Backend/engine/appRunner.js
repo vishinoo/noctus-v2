@@ -23,7 +23,7 @@ import { getAppInstance, putAppInstance, putAppOutput, listAppOutputs, bumpAppSt
 import { getUser } from '../data/store.js';
 import { sendEmailAs, postToSlack, readCalendar } from './appActions.js';
 import { connectedData } from './connectedData.js';
-import { quotes, tickerField } from '../lib/market.js';
+import { quotes, tickerField, technicalLines, MARKET_BOARD } from '../lib/market.js';
 import { autofillRows } from '../autofill/index.js';
 import { categoryFocus } from './categories.js';
 import { getAllCredentials } from '../data/credentials.js';
@@ -36,6 +36,7 @@ import { needsUpgrade, upgradeInstructions, INSTRUCTIONS_VERSION, agentLists } f
 import { creditAllowance } from '../billing/gate.js';
 import { ingestRows } from './ingest.js';
 import { aboutUser, needsAboutYou } from './userMemory.js';
+import { deriveTrades } from './tradeMath.js';
 
 // Legacy: the pre-credits free-run allowance, still reported by GET /apps/usage.
 export const FREE_RUNS_PER_MONTH = parseInt(process.env.APP_FREE_RUNS_PER_MONTH) || 50;
@@ -413,6 +414,8 @@ async function applyAgentRows(instanceId, rows) {
     inst.data[key] = existing.slice(-500);
     notes.push(`${col.label}: ${[added && `${added} added`, updated && `${updated} updated`].filter(Boolean).join(', ')}`);
   }
+  // Trade numbers (R:R, size, % of NAV) are recomputed in code, never trusted to a model (engine/tradeMath.js).
+  for (const key of Object.keys(rows)) if (inst.collections?.[key]) deriveTrades(inst, key, inst.data[key]);
   const saved = await putAppInstance(inst);
   await checkWatches(saved);
   return notes.join(' · ');
@@ -585,6 +588,15 @@ export async function runAgent(inst, agentKey, { request, command = null, args =
     if (symbols.length) {
       const q = await quotes(symbols).catch(() => ({}));
       if (Object.keys(q).length) payload.liveQuotes = Object.values(q).map(x => `${x.symbol} ${x.name}: ${x.price} ${x.currency}, day ${x.dayPct}%, 5-day ${x.weekPct}%, 52w ${x.low52}-${x.high52}`).join('\n');
+      // The technical picture of each, computed from a year of daily candles (lib/market.js):
+      // agents reason over real numbers instead of describing charts they can't see.
+      const tech = await technicalLines(symbols, { max: 25 }).catch(() => []);
+      if (tech.length) payload.technicals = `Computed from daily data just now (use these numbers, never invent levels):\n${tech.join('\n')}`;
+    }
+    // Agents that read the market as a whole (macro, regime, risk, a trading desk) get the tape.
+    if (symbols.length && /macro|regime|market|strateg|risk|portfolio|trad|quant|hedge|desk/i.test(`${agent.name} ${agent.role}`)) {
+      const board = await technicalLines(MARKET_BOARD, { max: 25 }).catch(() => []);
+      if (board.length) payload.marketBoard = `The market right now (indexes, rates via TLT/IEF, credit via HYG, volatility, dollar via UUP, commodities, sector ETFs):\n${board.join('\n')}`;
     }
     // What's already on their calendar (classes, work, meetings), when Google is connected:
     // plans go around it instead of on top of it.

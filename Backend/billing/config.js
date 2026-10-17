@@ -35,6 +35,8 @@ export const MODEL_PRICES = {
 export const GEMINI_PRICES = {
   'gemini:gemini-2.5-flash': [0.30, 2.50, 0.075],
   'gemini:gemini-2.5-flash-lite': [0.10, 0.40, 0.025],
+  // Expert agents (data/apps/workflows.js tier 'expert'). 'Latest' Pro moves to newer models: priced high.
+  'gemini:gemini-pro-latest': [2.5, 15, 0.6],
 };
 export const GEMINI_DEFAULT = [0.75, 3.75, 0.19];
 // Occasional backups (Cerebras, Together, OpenAI mini, and Gemini behind the chat
@@ -44,6 +46,7 @@ export const DEFAULT_PRICE = MODEL_PRICES['groq:openai/gpt-oss-120b'];
 // Premium models by the tier that unlocks them. Anything not listed is "Auto".
 export const MODEL_TIER = {
   'claude-haiku-4-5': 'plus', 'claude-haiku-4-5-20251001': 'plus', 'claude-sonnet-5': 'plus', 'claude-sonnet-4-6': 'plus',
+  'gemini-pro': 'plus',   // expert agents run on Gemini Pro from Plus up
   'claude-opus-5-5': 'pro', 'claude-opus-5': 'pro', 'claude-opus-4-8': 'pro', 'claude-fable-5-1': 'pro', 'claude-fable-5': 'pro',
 };
 

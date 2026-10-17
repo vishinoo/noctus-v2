@@ -306,7 +306,7 @@ export function cleanDashboard(widgets, inst) {
     used.add(id);
     out.push({ id, ...w });
   }
-  return packDashboard(compose(learned(out, inst), isBeingGenerated(inst)));
+  return packDashboard(compose(learned(out, inst), isBeingGenerated(inst), inst.playbook ? 12 : 10));
 }
 
 /**
@@ -317,7 +317,8 @@ export function cleanDashboard(widgets, inst) {
  * See Backend/learning/README.md.
  */
 function learned(widgets, inst) {
-  if (!isBeingGenerated(inst)) return widgets;
+  // An expert playbook's layout is the practitioner's: learning doesn't reshape it.
+  if (!isBeingGenerated(inst) || inst.playbook) return widgets;
   const kind = kindOf(inst);
   const drop = losersAt(kind, inst.uid);
   const kept = widgets.filter(w => !drop.has(w.type));
@@ -338,7 +339,7 @@ const RECORD_VIEWS = new Set(['table', 'list', 'board']);
  * rows appear in one view (a board or a table, not both plus a list), no
  * widget repeats another exactly, and there are at most ten widgets.
  */
-function compose(widgets, generating = false) {
+function compose(widgets, generating = false, max = 10) {
   const seen = new Set(), rowsShown = new Set();
   const kept = widgets.filter(w => {
     const sig = JSON.stringify({ ...w, id: undefined, cols: undefined, title: undefined });
@@ -355,7 +356,7 @@ function compose(widgets, generating = false) {
   });
   // The goal sits between the banner and the numbers: it's what they're for.
   const rank = (w) => w.type === 'banner' ? 0 : w.type === 'goal' ? 0.5 : w.type === 'kpis' ? 1 : 2;
-  return kept.map((w, i) => [w, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([w]) => w).slice(0, 10);
+  return kept.map((w, i) => [w, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([w]) => w).slice(0, max);
 }
 
 // ── Bento sizing ──────────────────────────────────────────────────────────────
@@ -443,7 +444,7 @@ export function packDashboard(widgets) {
  * fields (data depends on them); new fields may be added. Returns the merged
  * { collections, formats } — `formats` maps "collection.field" → display format.
  */
-export function mergeCollections(existing = {}, proposed = {}) {
+export function mergeCollections(existing = {}, proposed = {}, { maxFields = 10 } = {}) {
   const merged = JSON.parse(JSON.stringify(existing || {}));
   if (!proposed || typeof proposed !== 'object') return merged;
   for (const [rawKey, def] of Object.entries(proposed).slice(0, 6)) {
@@ -458,11 +459,12 @@ export function mergeCollections(existing = {}, proposed = {}) {
     }
     if (merged[key]) {
       const add = fields.filter(f => !merged[key].fields.includes(f));
-      merged[key].fields = [...merged[key].fields, ...add].slice(0, 10);
+      // Never cuts fields a list already has (an expert template's tickets keep all of theirs).
+      merged[key].fields = [...merged[key].fields, ...add].slice(0, Math.max(maxFields, merged[key].fields.length));
       merged[key].types = { ...(merged[key].types || {}), ...types };
       if (str(def.label, 40)) merged[key].label = str(def.label, 40);
     } else if (fields.length) {
-      merged[key] = { label: str(def.label, 40) || key, fields: [...new Set(fields)].slice(0, 10), types };
+      merged[key] = { label: str(def.label, 40) || key, fields: [...new Set(fields)].slice(0, maxFields), types };
     }
   }
   return merged;

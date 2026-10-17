@@ -304,7 +304,7 @@ export function buildAgentWorkflow(agent, inst = null) {
   push({ type: 'ai', label: agent.name, config: {
     intent: agent.role,
     script: (agent.instructions || '').trim() + OUTPUT_STYLE,
-    model: agent.model && agent.model !== 'auto' ? agent.model : undefined, maxTokens: 6000, reasoning: 'medium', knowledgeChars: 9000, knowledgeTotal: 30000,
+    model: agent.model && agent.model !== 'auto' ? agent.model : undefined, maxTokens: agent.tier === 'expert' ? 8000 : 6000, reasoning: 'medium', ...(agent.tier === 'expert' ? { expert: true } : {}), knowledgeChars: 9000, knowledgeTotal: 30000,
   } });
 
   // What happens after: carried out by the app when the result lands.
@@ -350,7 +350,7 @@ export function syncAgentWorkflow(agent, inst = null) {
     ai.config = { ...(ai.config || {}),
       intent: agent.role,
       script: (agent.instructions || '').trim() + OUTPUT_STYLE,
-      model: agent.model && agent.model !== 'auto' ? agent.model : undefined, maxTokens: 6000, reasoning: 'medium', knowledgeChars: 9000, knowledgeTotal: 30000 };
+      model: agent.model && agent.model !== 'auto' ? agent.model : undefined, maxTokens: agent.tier === 'expert' ? 8000 : 6000, reasoning: 'medium', ...(agent.tier === 'expert' ? { expert: true } : {}), knowledgeChars: 9000, knowledgeTotal: 30000 };
   }
   return { ...agent, workflow };
 }

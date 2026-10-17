@@ -15,6 +15,7 @@
 import { randomUUID } from 'crypto';
 import { chat } from '../lib/llm.js';
 import { compileGoal, goalFromMission } from './goalCompiler.js';
+import { matchPlaybook } from './playbooks.js';
 import { instanceFromApp, cleanGoal, applyGoal, automationsOf } from './appRunner.js';
 import { mergeFacts } from './agentBrief.js';
 import { FORMATS } from '../data/apps/workflows.js';
@@ -85,6 +86,7 @@ JSON shape:
                 "trigger": { "type": "command" | "upload" | "data", "uploads": ["<category keys that start it>"],
                              "when": { "collection": "<key>", "field": "<field>", "op": "<=" | "<" | ">=" | ">" | "==" | "!=", "otherField": "<field to compare with>" } | { ..., "value": <number or text> } },
                 "autoSend": false,
+                "tier": "expert" | "fast",
                 "schedule": null | { "cron": "<5-field cron>", "label": "<e.g. Mondays 7:00 am>", "task": "<what to do on each run>" } } ],
   "commands": [
     { "name": "/<word>", "args": "<e.g. <topic>>", "description": "<what it does>", "example": "/<word> ...", "agent": "<agent key>", "output": "<Output type, e.g. Briefing>" },
@@ -134,6 +136,7 @@ Rules:
 - Every data command's args list its parts in order, separated by " | ", with the same names as the fields ("<date> | <type> | <minutes>"); the app shows them to the user as a form with dropdowns, so keep names clear.
 - With a goal, the second widget is {"type":"goal"} with the planning command, and the KPIs measure progress toward it (sessions this week, weekly minutes vs target, practice scores).
 - 4-8 widgets designed for this user: lead with the numbers they care about (kpis), then their main data in the best shape (a board for stages, a chart for numbers over time, a table for records), an actions widget with their most useful commands, and a latest widget so results show on the dashboard.
+- "tier": "expert" for agents whose judgement decides the outcome (trade or investment decisions, risk, strategy, research synthesis, legal or medical-grade analysis, plans that everything else follows); they run on the strongest model. "fast" for routine drafting, sorting, summaries and logging. Usually 1-3 expert agents.
 - Plain, direct English.
 
 Before you answer, check your design:
@@ -266,7 +269,9 @@ export function cleanSpec(spec, { collections = {}, uploads = [], agentKeys = []
     return {
       key: slug(a.key || a.name), name: String(a.name || 'Agent').slice(0, 40), role: String(a.role || '').slice(0, 120),
       model: 'auto', enabled: true,
-      instructions: String(a.instructions || '').slice(0, 2000),
+      // Agents whose judgement decides outcomes run on the strongest model the plan allows.
+      ...(a.tier === 'expert' ? { tier: 'expert' } : {}),
+      instructions: String(a.instructions || '').slice(0, a.tier === 'expert' ? 6000 : 2000),
       tools: (Array.isArray(a.tools) ? a.tools : []).map(String).filter(t => /^(Web search|Uploads|Knowledge)$/.test(t)).slice(0, 4),
       reads: (Array.isArray(a.reads) ? a.reads : []).map(slug).filter(k => catKeys.has(k)),
       formats: (Array.isArray(a.formats) ? a.formats : []).filter(f => FORMATS[f]),
@@ -511,9 +516,48 @@ const exposed = (status, message) => Object.assign(new Error(message), { status,
  * or unusable gets one retry asking for a compact app. If that fails too, it
  * throws an error the build page shows, never a blank placeholder app.
  */
+/**
+ * An expert playbook (engine/playbooks.js) tailored to the request: one quick call fills
+ * in the name, mandate, starting universe and limits; the team, lists and dashboard are
+ * the practitioner's, cleaned like any design.
+ */
+async function designFromPlaybook(pb, text, today, mission) {
+  const r = await chat({ system: `You tailor an expert ${pb.label} template to a request. Return ONE JSON object and nothing else:\n${pb.tailor}`, messages: [{ role: 'user', content: `Today is ${today}.\n\n${text}` }], maxTokens: 2500, reasoning: 'low' }).catch(() => null);
+  const t = safeJson(r?.text) || {};
+  const spec = structuredClone(pb.spec);
+  spec.name = String(t.name || pb.label).slice(0, 48);
+  spec.tagline = String(t.tagline || '').slice(0, 140) || undefined;
+  spec.goal = t.goal?.title ? t.goal : pb.defaultGoal || null;
+  spec.playbook = pb.id;
+  // The playbook's own path and scorecard, around their goal.
+  if (pb.mission && spec.goal) {
+    const facts = Object.entries(t.facts || {}).filter(([, v]) => String(v || '').trim()).map(([k, v]) => `${k}: ${v}`);
+    mission = { ...structuredClone(pb.mission), outcome: spec.goal.title, objective: spec.goal.measure ? `${spec.goal.title}: ${spec.goal.measure}` : spec.goal.title,
+      deadline: null, constraints: facts, compiledAt: new Date().toISOString() };
+  }
+  const mandate = String(t.mandate || '').trim().slice(0, 600);
+  for (const a of spec.agents) {
+    if (mandate) a.instructions = `MANDATE: ${mandate}\n\n${a.instructions}`;
+    a.facts = (a.facts || []).map(f => ({ ...f, value: String(t.facts?.[f.label] || f.value || '').slice(0, 120) }));
+  }
+  // The tickers they named, then the expert's picks for the mandate (marked as suggestions).
+  const named = new Set((text.match(/\b[A-Z]{1,5}(?:[.-][A-Z]{1,4})?\b/g) || []).map(x => x.toUpperCase()));
+  const universe = [...new Set((Array.isArray(t.universe) ? t.universe : []).map(x => String(x).trim().toUpperCase().replace(/[^A-Z0-9.\-=^]/g, '')).filter(Boolean))].slice(0, 25);
+  if (universe.length && spec.collections.universe) spec.starter = { universe: universe.map(x => ({ ticker: x, status: 'Watching', notes: named.has(x) ? '' : 'Suggested for the mandate' })) };
+  // A practitioner's lists keep every field they need (a trade ticket has 18).
+  const collections = attachChoices(mergeCollections({}, spec.collections, { maxFields: 20 }), spec.collections);
+  linkRefs(collections);
+  const uploads = cleanUploads(spec.uploads, collections);
+  const { agents, commands } = cleanSpec(spec, { collections, uploads });
+  return { spec, collections, uploads, agents, commands, mission };
+}
+
 async function designApp(uid, text) {
   const brief = await briefFor(uid, text);
   const today = new Date().toLocaleDateString('en-CA');
+  // A domain with an expert playbook (a trading desk…) starts from the practitioner's team.
+  const pb = matchPlaybook(text);
+  if (pb) return designFromPlaybook(pb, text, today, pb.mission ? null : await compileGoal(text, { today }).catch(() => null));
   // GOAL COMPILER (engine/goalCompiler.js): the mission the app is built and run against.
   const mission = await compileGoal(text, { today });
   const plan = mission ? `\n\nTHE MISSION (compiled from their objective). Build the system that pursues it:
@@ -578,6 +622,7 @@ export async function buildAppFromDescription(uid, prompt, { timezone } = {}) {
   if (goal?.date && !mentionsTime(text)) delete goal.date;
   if (goal) inst.goal = goal;
   if (mission) inst.mission = { ...mission, forGoal: goal?.title || null, v: 2 };
+  if (spec.playbook) inst.playbook = spec.playbook;
   inst.data = cleanStarter(spec.starter, collections);
   inst.dashboard = cleanDashboard(spec.widgets, inst);
   if (inst.dashboard.length < 2) inst.dashboard = defaultDashboard(inst);
