@@ -16,6 +16,7 @@ import { randomUUID } from 'crypto';
 import { chat } from '../lib/llm.js';
 import { compileGoal, goalFromMission } from './goalCompiler.js';
 import { matchPlaybook } from './playbooks.js';
+import { wirePipelines } from './pipelines.js';
 import { instanceFromApp, cleanGoal, applyGoal, automationsOf } from './appRunner.js';
 import { mergeFacts } from './agentBrief.js';
 import { FORMATS } from '../data/apps/workflows.js';
@@ -87,6 +88,7 @@ JSON shape:
                              "when": { "collection": "<key>", "field": "<field>", "op": "<=" | "<" | ">=" | ">" | "==" | "!=", "otherField": "<field to compare with>" } | { ..., "value": <number or text> } },
                 "autoSend": false,
                 "tier": "expert" | "fast",
+                "then": [{"agent": "<the agent key that picks up after this one>", "when": "rows" | "always", "request": "<what it does with this one's result>"}],
                 "schedule": null | { "cron": "<5-field cron>", "label": "<e.g. Mondays 7:00 am>", "task": "<what to do on each run>" } } ],
   "commands": [
     { "name": "/<word>", "args": "<e.g. <topic>>", "description": "<what it does>", "example": "/<word> ...", "agent": "<agent key>", "output": "<Output type, e.g. Briefing>" },
@@ -136,6 +138,10 @@ Rules:
 - Every data command's args list its parts in order, separated by " | ", with the same names as the fields ("<date> | <type> | <minutes>"); the app shows them to the user as a form with dropdowns, so keep names clear.
 - With a goal, the second widget is {"type":"goal"} with the planning command, and the KPIs measure progress toward it (sessions this week, weekly minutes vs target, practice scores).
 - 4-8 widgets designed for this user: lead with the numbers they care about (kpis), then their main data in the best shape (a board for stages, a chart for numbers over time, a table for records), an actions widget with their most useful commands, and a latest widget so results show on the dashboard.
+IMPACT AT SCALE (what separates a system from a chatbot):
+- Agents do the whole job at volume, not one item: a research agent finds 15-30 real targets per run and writes each as a row; a drafting agent writes one finished piece for EVERY matching row (a batch command); a scanner covers the whole universe.
+- Chain them into a pipeline with "then", so the goal moves without the user pressing buttons: research → produce for each → review or check (e.g. Lead Finder then Outreach Writer then nothing; Signal Scanner then Portfolio Manager then Risk Manager). Use "when": "rows" when the next step only makes sense if this one added rows. The first agent of the pipeline has a schedule, so the whole pipeline runs by itself on that schedule. Never chain in a loop.
+- Every pipeline ends in something the user approves or acts on in one click (emails to send, tickets to approve, a plan on the calendar), never in a report nobody acts on.
 - "tier": "expert" for agents whose judgement decides the outcome (trade or investment decisions, risk, strategy, research synthesis, legal or medical-grade analysis, plans that everything else follows); they run on the strongest model. "fast" for routine drafting, sorting, summaries and logging. Usually 1-3 expert agents.
 - Plain, direct English.
 
@@ -283,11 +289,14 @@ export function cleanSpec(spec, { collections = {}, uploads = [], agentKeys = []
       ...(String(a.after || '').trim() ? { after: String(a.after).trim().slice(0, 160) } : {}),
       // A schedule the user described is one they asked for, so it starts on.
       autoSend: a.autoSend === true,
+      // Pipelines: who picks up after this agent (validated against the app's agents below).
+      ...(Array.isArray(a.then) && a.then.length ? { then: a.then.slice(0, 3).map(t => (typeof t === 'string' ? { agent: slug(t) } : { agent: slug(t?.agent || ''), ...(t?.when === 'rows' ? { when: 'rows' } : {}), ...(t?.request ? { request: String(t.request).slice(0, 300) } : {}) })).filter(t => t.agent) } : {}),
       trigger: { type: when ? 'data' : upTrig ? 'upload' : 'command', ...(when ? { when } : {}), ...(upTrig?.length ? { uploads: upTrig } : {}),
         ...(s ? { schedule: { cron: s.cron.trim(), label: String(s.label || s.cron).slice(0, 40), task: String(s.task || '').slice(0, 300), on: true } } : {}) },
     };
   }).filter(a => a.instructions && !BUTTON_JOB.test(a.name));
   const keys = new Set([...agents.map(a => a.key), ...agentKeys]);
+  for (const a of agents) if (a.then) { a.then = a.then.filter(t => keys.has(t.agent) && t.agent !== a.key); if (!a.then.length) delete a.then; }
   const seen = new Set();
   const commands = (Array.isArray(spec?.commands) ? spec.commands : []).slice(0, 10).map(c => {
     const cmd = {
@@ -535,7 +544,10 @@ async function designFromPlaybook(pb, text, today, mission) {
     mission = { ...structuredClone(pb.mission), outcome: spec.goal.title, objective: spec.goal.measure ? `${spec.goal.title}: ${spec.goal.measure}` : spec.goal.title,
       deadline: null, constraints: facts, compiledAt: new Date().toISOString() };
   }
-  const mandate = String(t.mandate || '').trim().slice(0, 600);
+  // The mandate every agent works to: the playbook's own fields (audience, ask, weekly volume…), in words.
+  const extra = Object.entries(t).filter(([k, v]) => !['name', 'tagline', 'goal', 'universe', 'facts', 'mandate'].includes(k) && v !== null && v !== '' && typeof v !== 'object')
+    .map(([k, v]) => `${k[0].toUpperCase()}${k.slice(1)}: ${v}`);
+  const mandate = [String(t.mandate || '').trim(), ...extra].filter(Boolean).join('. ').slice(0, 900);
   for (const a of spec.agents) {
     if (mandate) a.instructions = `MANDATE: ${mandate}\n\n${a.instructions}`;
     a.facts = (a.facts || []).map(f => ({ ...f, value: String(t.facts?.[f.label] || f.value || '').slice(0, 120) }));
@@ -584,7 +596,11 @@ ${JSON.stringify({ outcome: mission.outcome, deadline: mission.deadline, objecti
       const a = agents.find(x => /plan|coach|schedul/i.test(`${x.name} ${x.role}`)) || agents[0];
       a.trigger = { ...a.trigger, schedule: { cron: '0 18 * * 0', label: 'Sundays 6:00 pm', task: 'Look at last week against the plan: what got done, what was missed and why. Then re-plan the week ahead from where things actually stand, and say the one thing that matters most this week.', on: true } };
     }
-    if (spec && agents.length && Object.keys(collections).length) return { spec, collections, uploads, agents, commands, mission };
+    if (spec && agents.length && Object.keys(collections).length) {
+      // The team, wired into pipelines that run at volume by themselves (engine/pipelines.js).
+      await wirePipelines(agents, collections, `${text}${mission?.objective ? `\nObjective: ${mission.objective}` : ''}`).catch(e => console.warn('[build] pipelines skipped:', e.message));
+      return { spec, collections, uploads, agents, commands, mission };
+    }
     console.warn(`[build] attempt ${attempt + 1} unusable: provider=${last.provider} finish=${last.finish} error=${last.error || '-'} chars=${last.text.length} parsed=${!!spec}`);
     // Retrying can't help when there is no model, or every provider is rate-limited.
     if (last.error === 'none' || last.error === 'rate_limited') break;

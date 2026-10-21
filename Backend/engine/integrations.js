@@ -1483,8 +1483,44 @@ export async function runMemoryReadNode(node, context) {
 
 // ---- WEB SEARCH (via MCP built-in) ----
 
+// Real research for an agent: plan several specific queries, run them, read the best pages.
+const PLAN_SEARCH = `You plan web research for an AI agent. Given its job and the request, write 6 specific search queries that together find what it needs: named people with their roles, organisations, recent news, dated facts, sources. Use names, places, years and site: filters where they help (site:linkedin.com/in for people, site:sec.gov for filings, a company's careers page). Never one long sentence. Return ONE JSON object: {"queries": ["…"]}. JSON only.`;
+
+async function deepSearch(node, context, vars) {
+  const request = String(vars.request || vars.text || vars.topic || '').slice(0, 1500);
+  const job = `${node.config?.agentName || ''}: ${node.config?.agentRole || node.config?.intent || ''}`;
+  const data = String(vars.appData || '').slice(0, 1500);
+  let queries = [];
+  try {
+    const { chat } = await import('../lib/llm.js');
+    const r = await chat({ system: PLAN_SEARCH, messages: [{ role: 'user', content: `Agent: ${job}\nToday: ${vars.todayIso || ''}\nRequest: ${request}${data ? `\nWhat the app already has (don't search for these again unless asked):\n${data}` : ''}` }], maxTokens: 900, reasoning: 'low', small: true });
+    queries = (JSON.parse(String(r.text || '').match(/\{[\s\S]*\}/)?.[0] || '{}').queries || []).map(q => String(q).trim().slice(0, 200)).filter(Boolean).slice(0, 6);
+  } catch { queries = []; }
+  if (!queries.length) queries = [request.split('\n')[0].slice(0, 200)];
+  const site = node.config?.site || '';
+  const seen = new Set(), results = [];
+  for (let i = 0; i < queries.length; i += 3) {
+    const got = await Promise.all(queries.slice(i, i + 3).map(q => callMcpTool(null, 'web_search', { query: `${q}${site && !q.includes('site:') ? site : ''}`, count: 6 }).catch(() => ({ results: [] }))));
+    for (const g of got) for (const x of g.results || []) if (x?.url && !seen.has(x.url)) { seen.add(x.url); results.push(x); }
+  }
+  // The pages most worth reading in full (not search or login pages).
+  const pages = [];
+  for (const x of results.filter(x => !/linkedin\.com\/(login|signup)|google\.com\/search/.test(x.url)).slice(0, 4)) {
+    const p = await callMcpTool(null, 'web_fetch', { url: x.url, maxLength: 2500 }).catch(() => null);
+    if (p?.content) pages.push({ url: x.url, title: p.title || x.title, content: p.content });
+  }
+  const content = [
+    `Web research (${queries.length} searches: ${queries.join(' | ')}):`,
+    ...results.slice(0, 30).map((x, i) => `${i + 1}. ${x.title} — ${x.url}\n   ${String(x.snippet || '').slice(0, 280)}`),
+    ...pages.map(p => `\n=== ${p.title} (${p.url}) ===\n${p.content}`),
+    'Cite these URLs for every fact, person and email you use. Anything not found here or in the app is unknown: say so, never invent it.',
+  ].join('\n');
+  return { query: queries.join(' | '), queries, results: results.slice(0, 30), pages, content };
+}
+
 export async function runWebSearchNode(node, context) {
   const vars = collectVars(context);
+  if (node.config?.deep) return deepSearch(node, context, vars);
   let query = node.config?.query;
   if (!query) {
     query = vars.topic || vars.query || vars.keyword || vars.text || vars.subject || '';

@@ -108,8 +108,10 @@ export const BASICS = [
 
 /** The basics still missing before `agent` may write on the user's behalf ([] when fine or not needed). */
 export async function needsAboutYou(uid, agent) {
-  const text = `${agent.name} ${agent.role} ${agent.brief || ''} ${(agent.formats || []).join(' ')}`;
-  if (!(agent.formats || []).includes('email') && !WRITES_AS_USER.test(text)) return [];
+  // Only agents that write messages as them (email output, or a writer/drafter by name or role):
+  // a research agent that mentions outreach in its brief doesn't need to know who they are.
+  const writes = (agent.formats || []).includes('email') || /\b(writ(e|er|es|ing)|draft(s|er|ing)?|cover letter|pitch(es)?)\b/i.test(`${agent.name} ${agent.role}`);
+  if (!writes || !WRITES_AS_USER.test(`${agent.name} ${agent.role} ${agent.brief || ''} ${(agent.formats || []).join(' ')} email`)) return [];
   const facts = await getFacts(uid).catch(() => []);
   return BASICS.filter(b => !facts.some(f => b.test.test(f.label))).map(({ label, ask }) => ({ label, ask }));
 }

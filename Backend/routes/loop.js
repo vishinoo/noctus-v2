@@ -20,6 +20,7 @@ import { getAppInstance, putAppInstance, listAppInstances, getAppOutput } from '
 import { loopOf, reviewGoal, scheduleReview, isReviewing, decideChange, answerAsk, dismissAsk, startGoalLoop } from '../engine/goalLoop.js';
 import { planAndRun, startJob, jobsOf, cancelJob } from '../engine/worker.js';
 import { creditAllowance } from '../billing/gate.js';
+import { runAgent } from '../engine/appRunner.js';
 import { rememberFrom } from '../engine/userMemory.js';
 import { instanceView, upgradeInstance, createAgent, applyBrief } from './apps.js';
 
@@ -71,6 +72,14 @@ async function kickoff(instanceId) {
     if (!inst || !inst.agents?.length || inst.loop?.kickoffAt) return;
     inst.loop = { ...loopOf(inst), kickoffAt: new Date().toISOString() };
     await putAppInstance(inst);
+    // An app built as pipelines starts at the head of each one; the chain does the rest
+    // (a worker planning its own steps would run the same agents twice).
+    const chained = new Set(inst.agents.flatMap(a => (a.then || []).map(t => t.agent)));
+    const heads = inst.agents.filter(a => a.then?.length && !chained.has(a.key) && a.enabled !== false);
+    if (heads.length) {
+      for (const a of heads) await runAgent(upgradeInstance(inst), a.key, { request: `Day one: ${a.automations?.[0]?.task || a.trigger?.schedule?.task || `do your first run for "${inst.goal?.title || inst.name}"`}`, source: 'kickoff', outputType: a.name }).catch(e => console.warn('[loop] kickoff run skipped:', e.message));
+      return;
+    }
     await startJob(upgradeInstance(inst), { title: 'Getting started', task: kickoffTask(inst), source: 'kickoff', ops });
   } catch (e) { console.warn('[loop] kickoff not started:', e.message); }
 }

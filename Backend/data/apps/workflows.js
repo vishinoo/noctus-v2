@@ -298,7 +298,8 @@ export function buildAgentWorkflow(agent, inst = null) {
   if ((agent.tools || []).includes('RSS feed')) push({ type: 'action', label: 'Read your feed', actionType: 'rss_fetch', config: { intent: 'the latest items from your connected RSS feed', limit: 10 } });
   if ((agent.tools || []).some(tool => /web|edgar|scholar/i.test(tool))) {
     const site = (agent.tools || []).includes('SEC EDGAR') ? ' site:sec.gov' : (agent.tools || []).includes('Google Scholar') ? ' site:arxiv.org OR site:semanticscholar.org OR site:ncbi.nlm.nih.gov' : '';
-    push({ type: 'action', label: 'Search the web', actionType: 'web_search', config: { intent: 'look up current information for the request', queryTemplate: `{{request}}${site}`, count: 6 } });
+    // Real research: several planned queries, the best pages read (engine/integrations.js deepSearch).
+    push({ type: 'action', label: 'Research the web', actionType: 'web_search', config: { intent: 'look up current information for the request', queryTemplate: `{{request}}${site}`, count: 6, deep: true, site, agentName: agent.name, agentRole: agent.role } });
   }
 
   push({ type: 'ai', label: agent.name, config: {

@@ -80,6 +80,8 @@ const TRADING_DESK = {
         brief: 'Every market morning at 8:30, read the whole tape and call the regime: risk-on or off, trending or choppy, with a score and the gross/net exposure that fits. Say which setups to favor and avoid today and the events that could move the book this week. Log it in #[Regime].',
         tools: ['Web search'], writes: ['regime'], formats: ['chart', 'checklist'],
         schedule: sched('30 8 * * 1-5', 'Market days 8:30 am', 'Call today’s regime and exposure.'),
+        // The morning pipeline: regime → scan → tickets → risk, by itself, before the open.
+        then: [{ agent: 'quant', when: 'always', request: 'Scan the whole universe against today’s regime' }],
         instructions: `Score the regime from marketBoard on six components, each -1, 0 or +1, and show the numbers behind each:
 1. Trend: SPY and QQQ vs SMA50 and SMA200 (both above and SMA50 > SMA200 = +1; both below = -1).
 2. Breadth/leadership: IWM and equal-weight cyclicals (XLI, XLF, XLY) 3-month RS vs SPY (broad participation = +1; narrow mega-cap only = 0; small caps and cyclicals lagging hard = -1).
@@ -92,9 +94,9 @@ Name the setups to favor and to avoid in this regime (breakouts and momentum in 
 Search the web for this week's market-moving events (Fed and central bank meetings, CPI, payrolls, mega-cap earnings) with dates.
 Write one Regime row for today: date, regime, score, gross, net, favor, avoid, notes (the two numbers that matter most). ${NO_INVENTION}` },
       { key: 'quant', name: 'Signal Scanner', role: 'Scans the universe each morning for rule-based setups, ranked', tier: 'expert',
-        brief: 'Every market morning at 9:00, scan every ticker in #[Universe] against the setup rules using the computed technicals, and add the best five as ranked signals with exact trigger, stop and target to #[Signals].',
+        brief: 'Right after the morning regime call (and whenever I ask), scan every ticker in #[Universe] against the setup rules using the computed technicals, and add the best five as ranked signals with exact trigger, stop and target to #[Signals].',
         writes: ['signals'], formats: ['chart'],
-        schedule: sched('0 9 * * 1-5', 'Market days 9:00 am', 'Scan the universe and rank today’s setups.'),
+        then: [{ agent: 'pm', when: 'rows', request: 'Write complete tickets for the top three New signals' }],
         instructions: `Work only from technicals (one line per ticker). Test each ticker against these setups, exactly:
 - Breakout (long): uptrend, within 3% of the 52-week high, RSI 55-75, volume ≥ 1.3x average, RS vs SPY > 0. Trigger: just above the 52-week high.
 - Pullback to trend (long): uptrend (price > SMA200, SMA50 > SMA200), price 0-1.5 ATR above SMA20 or SMA50, RSI 40-55. Trigger: back above the prior day's high.
@@ -117,6 +119,7 @@ Add the top five (or fewer if fewer qualify) as Signals rows: ticker, today's da
 6. Verdict: Supports long / Supports short / No edge, with a confidence (low / medium / high) and the one line why.
 Read uploaded research and filings first. Update the ticker's Signals row: status Researching, and add the catalyst and verdict to its rationale. ${NO_INVENTION}` },
       { key: 'pm', name: 'Portfolio Manager', role: 'Turns regime, signals and research into precise trade tickets', tier: 'expert',
+        then: [{ agent: 'risk', when: 'rows', request: 'Check every Proposed ticket and approve or reject it' }],
         brief: 'When I ask for a ticket on a ticker (or run it on today\'s signals), combine the latest #[Regime], the signal, the research and the technicals into a complete trade ticket in #[Trade Tickets]: entry, stop, two targets, size, R:R, conviction, horizon, thesis, catalyst and invalidation. Then send it to the Risk Manager.',
         writes: ['tickets', 'signals'], formats: ['steps', 'chart'], facts: [fact('Fund NAV'), fact('Risk per trade', '50 bps'), fact('Max position size', '10% of NAV')],
         instructions: `Build each ticket from: the latest Regime row, the ticker's Signals row and research, its technicals, and the Book (what's already held).
@@ -177,7 +180,114 @@ Daily report: open risk in $ and % of NAV, gross and net vs the regime ranges, e
   },
 };
 
-export const PLAYBOOKS = [TRADING_DESK];
+// ═══════════════════════════════════════════════════════════ OUTREACH ENGINE
+
+const CONTACT_STATUS = ['To contact', 'Drafted', 'Emailed', 'Followed up', 'Replied', 'Meeting booked', 'Not interested'];
+
+const OUTREACH = {
+  id: 'outreach-engine',
+  label: 'Outreach engine',
+  // Land a job or internship, network, find clients, investors, sponsors or partners: one engine.
+  match: /\b(internship|job (hunt|search)|land (a|an|my) (job|role|internship|offer)|networking|cold (email|outreach)|outreach|prospect(ing|s)?|lead gen|find (clients|customers|investors|sponsors|partners|leads)|investor outreach|fundrais|sales pipeline|book (more )?(meetings|calls|demos))\b/i,
+  tailor: `{"name": "<2-4 words>", "tagline": "<≤ 14 words>",
+ "audience": "<who they're reaching, specifically: e.g. analysts and associates at Canadian investment banks; heads of growth at Series A fintechs>",
+ "ask": "<what they want from them: a 15-minute coffee chat, a referral, a demo, a sponsorship>",
+ "profile": "<what makes an organisation a good target: size, location, sector, signals>",
+ "weekly": <how many new people to reach each week, a realistic number, default 25>,
+ "goal": {"title": "<their outcome in ≤ 8 words, e.g. Land a summer 2027 IB internship>", "measure": "<the target in numbers>"}}`,
+  defaultGoal: { title: 'Turn outreach into meetings', measure: '10 meetings from 100 personalised emails' },
+  mission: {
+    metrics: [
+      { key: 'emails_sent', label: 'Emails sent', target: 100, unit: 'emails', direction: 'up', how: 'rows in Contacts whose status is Emailed, Followed up, Replied or Meeting booked' },
+      { key: 'reply_rate', label: 'Reply rate', target: 20, unit: '%', direction: 'up', how: '% of contacted rows in Contacts with status Replied or Meeting booked' },
+      { key: 'meetings', label: 'Meetings booked', target: 10, unit: 'meetings', direction: 'up', how: 'rows in Contacts with status Meeting booked' },
+    ],
+    milestones: [
+      { id: 'm1', title: 'First 25 targets with contacts', by: null, done_when: '25 Targets and 25+ Contacts with a hook', stage: 'research' },
+      { id: 'm2', title: 'First wave of 25 emails sent', by: null, done_when: '25 Contacts Emailed', stage: 'execute' },
+      { id: 'm3', title: 'First five replies', by: null, done_when: '5 Contacts Replied or Meeting booked', stage: 'execute' },
+      { id: 'm4', title: 'First three meetings', by: null, done_when: '3 Contacts Meeting booked', stage: 'execute' },
+      { id: 'm5', title: 'The outcome', by: null, done_when: 'The goal is reached (an offer, a deal, a commitment) in Outcomes', stage: 'monitor' },
+    ],
+    constraints: [],
+    risks: [
+      { risk: 'Generic emails get ignored', counter: 'Every email opens with a specific, sourced hook about the person' },
+      { risk: 'Guessed emails bounce', counter: 'Emails are found and cited; pattern guesses are labelled and checked' },
+      { risk: 'Silence after one email', counter: 'Follow-ups go out by themselves after 4 days, adding something new' },
+    ],
+    resources: { have: [], need: [] }, jobs: [], lists: [], inputs: [],
+  },
+  spec: {
+    collections: {
+      targets: { label: 'Targets', fields: ['organisation', 'segment', 'why_fit', 'priority', 'source', 'status'],
+        options: { priority: ['High', 'Medium', 'Low'], status: ['New', 'Contacts found', 'Done', 'Skip'] } },
+      contacts: { label: 'Contacts', fields: ['name', 'organisation', 'role', 'email', 'email_source', 'linkedin', 'hook', 'status', 'last_contacted', 'wave'],
+        types: { email: 'text', linkedin: 'url', last_contacted: 'date', status: 'status' },
+        options: { status: CONTACT_STATUS }, refs: { organisation: 'targets' } },
+      outcomes: { label: 'Outcomes', fields: ['name', 'organisation', 'date', 'type', 'notes'],
+        types: { date: 'date' }, options: { type: ['Reply', 'Call', 'Meeting', 'Interview', 'Offer', 'Deal', 'Referral'] }, refs: { organisation: 'targets' } },
+    },
+    uploads: [
+      { key: 'resume', label: 'Your resume or bio', exts: ['pdf', 'docx', 'txt', 'md'], description: 'Who you are: every email is written from it' },
+      { key: 'leads', label: 'Lead lists', exts: ['csv', 'xlsx'], description: 'Contacts you already have', importTo: 'contacts' },
+    ],
+    agents: [
+      { key: 'targets', name: 'Target Finder', role: 'Finds the organisations worth reaching this week, with reasons', tier: 'expert',
+        brief: 'Every Monday at 7:00, find this week\'s new targets that fit the profile, with a source for each, and add them to #[Targets]. Then the Contact Finder takes over.',
+        tools: ['Web search'], writes: ['targets'],
+        schedule: sched('0 7 * * 1', 'Mondays 7:00 am', 'Find this week’s new targets.'),
+        then: [{ agent: 'contacts', when: 'rows', request: 'Find the right people at every New target' }],
+        instructions: `Find new organisations that fit the profile and audience, as many as the weekly volume calls for divided by 2 (each yields about two contacts). For each: why it fits right now (a hiring post, a funding round, a launch, an office opening, a fit with the user's background in aboutUser), its segment, a priority (High when the signal is fresh and specific), and the source URL. Skip anything already in Targets. Search properly: several queries per segment (recent news, careers pages, rankings, directories). Add them as Targets rows with status New. Never invent an organisation or a reason; every row has a source.` },
+      { key: 'contacts', name: 'Contact Finder', role: 'Finds the right people at each target, with a sourced hook', tier: 'expert',
+        brief: 'For every New target in #[Targets], find one to three people who can say yes to the ask, their public email (with where it was found), their LinkedIn and one specific hook about them, and add them to #[Contacts]. Then the Outreach Writer drafts to each.',
+        tools: ['Web search'], writes: ['contacts', 'targets'],
+        then: [{ agent: 'writer', when: 'rows', request: 'Write a personal email for every contact still To contact' }],
+        instructions: `For each New target: find 1-3 people whose role matches the ask (the ones who can grant a coffee chat, a referral, a demo: e.g. analysts and associates for IB networking, a head of growth for a SaaS pitch), not generic inboxes unless nothing else exists. For each person: name, role, email with email_source (the page it appears on), or, if only the company's pattern is known, the address written as "likely: first.last@firm.com" with the pattern's source in email_source; LinkedIn URL; and a hook: one specific, recent, sourced thing (a deal they worked on, a post, a talk, a shared school or hometown with the user from aboutUser). Prefer people the user has something in common with (same school or hometown as in aboutUser; search site:linkedin.com/in with the school and the organisation), then the level the ask fits (for a student: analysts and associates, recent hires, campus recruiters; not division heads). Every person must appear in the web research with a URL: put that URL in email_source when no email was found, and the hook's source URL in brackets at its end. Add each as a Contacts row with status To contact and the target as organisation; set the target's status to Contacts found. If the research found nobody at the right level for a target, say so for that target and add no one. Never invent a person, an email or a hook.` },
+      { key: 'writer', name: 'Outreach Writer', role: 'Writes one personal email to every contact, ready to send', tier: 'expert', formats: ['email'],
+        brief: 'For every contact To contact in #[Contacts], write one personal email from me, ready to send, using their hook and my background. When I send one, mark it Emailed with today\'s date.',
+        writes: ['contacts'],
+        instructions: `One email per contact, from the user (aboutUser), to that contact's email. Under 120 words. Subject: plain, specific, under 7 words, no clickbait. Open with their hook in one line (specific, never flattery). One line on who the user is, from aboutUser only. One clear, small ask (the ask in the mandate, with a specific time window). Sign off with the user's name. No attachments mentioned unless asked. Write it so it could only have been sent to this person. Each email's updates set that contact's status to Emailed and last_contacted to today when it's sent. Set each drafted contact's status to Drafted in the data block so it isn't written twice. If a contact's email is a "likely:" guess, say so in one line above the email.` },
+      { key: 'chaser', name: 'Follow-up Chaser', role: 'Follows up by itself on every email that went quiet', tier: 'fast', formats: ['email'],
+        brief: 'Every weekday at 9:00, write a follow-up to everyone in #[Contacts] I emailed 4 or more days ago who hasn\'t replied: 2-4 lines that add something new. When sent, mark them Followed up.',
+        writes: ['contacts'],
+        schedule: sched('0 9 * * 1-5', 'Weekdays 9:00 am', 'Follow up on emails that went quiet.'),
+        instructions: `For each contact Emailed 4+ days ago with no reply: a reply-style follow-up in the same thread, 2-4 lines, adding one new thing (a relevant news item about their firm, a short insight, a more specific ask), never "just bumping this". One follow-up per contact; after Followed up, stop. Updates set status Followed up and last_contacted to today when sent.` },
+      { key: 'strategist', name: 'Pipeline Strategist', role: 'Reviews what converts each week and retunes the targeting', tier: 'expert',
+        brief: 'Every Friday at 4:00, review the funnel in #[Targets], #[Contacts] and #[Outcomes]: what got replies and what didn\'t, by segment and by hook, and say exactly what to change in targeting and messaging next week.',
+        schedule: sched('0 16 * * 5', 'Fridays 4:00 pm', 'Review the week’s funnel and retune.'),
+        formats: ['chart', 'checklist', 'steps'],
+        instructions: `Funnel: targets found → contacts found → emailed → followed up → replied → meetings → outcomes, this week and to date, with conversion rates. Reply rate by segment, by role and by hook type (what kind of opener worked). The two changes that would most raise meetings next week (a segment to double down on or drop, a hook style, the ask, the send time), and the next steps to apply them. Numbers only from the lists.` },
+    ],
+    commands: [
+      { name: '/find-targets', args: '', description: 'Find this week’s targets, then their people', example: '/find-targets', agent: 'targets', output: 'Targets' },
+      { name: '/find-contacts', args: '<organisation>', description: 'Find the right people at a target', example: '/find-contacts RBC Capital Markets', agent: 'contacts', output: 'Contacts' },
+      { name: '/write', args: '<name>', description: 'Personal emails to everyone To contact (or one person)', example: '/write', agent: 'writer', output: 'Emails',
+        each: { collection: 'contacts', unless: { status: ['Drafted', 'Emailed', 'Followed up', 'Replied', 'Meeting booked', 'Not interested'] } } },
+      { name: '/follow-ups', args: '', description: 'Follow-ups to everyone who went quiet', example: '/follow-ups', agent: 'chaser', output: 'Follow-ups',
+        each: { collection: 'contacts', match: { status: 'Emailed' }, due: { field: 'last_contacted', days: 4 } } },
+      { name: '/review', args: '', description: 'What converts, and what to change', example: '/review', agent: 'strategist', output: 'Review' },
+      { name: '/add-target', args: '<organisation> | <segment>', description: 'Add a target', example: '/add-target Wealthsimple | Fintech', output: 'Note',
+        effect: { type: 'add', collection: 'targets', fields: { organisation: '$1', segment: '$2', status: 'New' }, unique: 'organisation' } },
+      { name: '/outcome', args: '<name> | <organisation> | <type> | <notes>', description: 'Log a reply, call, meeting or offer', example: '/outcome Jane Doe | RBC | Meeting | Coffee chat booked Tue', output: 'Note',
+        effect: { type: 'add', collection: 'outcomes', fields: { name: '$1', organisation: '$2', type: '$3', notes: '$4' } } },
+    ],
+    widgets: [
+      { type: 'banner', cols: 4, subtitle: 'Targets, people, emails, follow-ups.', buttons: [{ label: 'Find targets', command: '/find-targets' }, { label: 'Write emails', command: '/write' }, { label: 'Follow-ups', command: '/follow-ups' }] },
+      { type: 'kpis', cols: 4, items: [
+        { label: 'Targets', collection: 'targets', agg: 'count' },
+        { label: 'People found', collection: 'contacts', agg: 'count' },
+        { label: 'Ready to send', collection: 'contacts', agg: 'count', where: { field: 'status', equals: 'Drafted' } },
+        { label: 'Outcomes', collection: 'outcomes', agg: 'count' } ] },
+      { type: 'board', cols: 4, title: 'Pipeline', collection: 'contacts', groupBy: 'status', lanes: ['To contact', 'Drafted', 'Emailed', 'Followed up', 'Replied', 'Meeting booked'] },
+      { type: 'table', cols: 3, title: 'Targets', collection: 'targets', columns: ['organisation', 'segment', 'why_fit', 'priority', 'status'], rowCommand: { label: 'People', command: '/find-contacts {organisation}' } },
+      { type: 'actions', cols: 1, title: 'Engine', buttons: [{ label: 'Find targets', command: '/find-targets', icon: 'search' }, { label: 'Write emails', command: '/write', icon: 'mail' }, { label: 'Follow-ups', command: '/follow-ups', icon: 'refresh' }, { label: 'Review', command: '/review', icon: 'chart' }] },
+      { type: 'trend', cols: 2, title: 'Emails sent per week', collection: 'contacts', date: 'last_contacted', agg: 'count', period: 'week' },
+      { type: 'latest', cols: 2, title: 'Latest from the engine' },
+    ],
+  },
+};
+
+export const PLAYBOOKS = [TRADING_DESK, OUTREACH];
 
 /** The playbook a request calls for, or null. */
 export function matchPlaybook(text) {

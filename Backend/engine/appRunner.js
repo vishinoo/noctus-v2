@@ -683,8 +683,42 @@ async function finishOutput(output, result, agent, inst) {
     if (d && (d.when === 'always' || output.source === 'schedule')) {
       await deliver(inst, done, d.to).catch(err => console.warn(`[appRunner] ${d.to} delivery skipped:`, err.message));
     }
+    // Pipelines: the next agent picks up from this one by itself (scan → tickets → risk).
+    await runChain(inst, agent, done).catch(err => console.warn('[appRunner] chain skipped:', err.message));
   }
   return done;
+}
+
+const CHAIN_MAX = 4;   // steps after the first: a pipeline, never a loop
+
+/**
+ * An agent's "then": [{ agent, when: 'always' | 'rows', request }] starts the
+ * next agents once this one finishes, with its result as their starting point.
+ * "rows" only when this run actually put rows in the app (no tickets without
+ * signals). An agent already in this chain never runs again in it.
+ */
+async function runChain(inst, agent, done) {
+  const links = Array.isArray(agent.then) ? agent.then : [];
+  const depth = Number(done.chainDepth) || 0;
+  if (!links.length || depth >= CHAIN_MAX) return;
+  const seen = new Set([...(done.chainSeen || []), agent.key]);
+  const fresh = await getAppInstance(inst.instanceId);
+  if (!fresh) return;
+  for (const link of links) {
+    const next = (fresh.agents || []).find(a => a.key === link.agent && a.enabled !== false);
+    if (!next || seen.has(next.key)) continue;
+    if (link.when === 'rows' && !done.dataNote) continue;
+    const request = `${link.request || `Pick up from ${agent.name}'s result and do your part`}.\n\n${agent.name} just finished "${done.title}"${done.dataNote ? ` (${done.dataNote})` : ''}:\n${String(done.summary || done.body || '').slice(0, 1500)}`;
+    runAgent(fresh, next.key, { request, source: 'chain', outputType: next.name, meta: { chainDepth: depth + 1, chainSeen: [...seen], chainFrom: done.outputId } })
+      .catch(async err => {
+        console.warn(`[appRunner] chain to ${next.name} skipped:`, err.message);
+        // A pipeline that stopped because it needs the user (who they are, credits) says so where they look.
+        if (err.status === 428 || err.status === 402) {
+          await putAppOutput({ outputId: uuidv4(), instanceId: fresh.instanceId, uid: fresh.uid, agentKey: next.key, agentName: next.name, type: next.name,
+            title: `${next.name} is waiting on you`, body: '', error: err.message, status: 'failed', source: 'chain', createdAt: new Date().toISOString(), finishedAt: new Date().toISOString() }).catch(() => {});
+        }
+      });
+  }
 }
 
 /**
