@@ -1504,11 +1504,9 @@ async function deepSearch(node, context, vars) {
     for (const g of got) for (const x of g.results || []) if (x?.url && !seen.has(x.url)) { seen.add(x.url); results.push(x); }
   }
   // The pages most worth reading in full (not search or login pages).
-  const pages = [];
-  for (const x of results.filter(x => !/linkedin\.com\/(login|signup)|google\.com\/search/.test(x.url)).slice(0, 4)) {
-    const p = await callMcpTool(null, 'web_fetch', { url: x.url, maxLength: 2500 }).catch(() => null);
-    if (p?.content) pages.push({ url: x.url, title: p.title || x.title, content: p.content });
-  }
+  const best = results.filter(x => !/linkedin\.com\/(login|signup)|google\.com\/search/.test(x.url)).slice(0, 4);
+  const pages = (await Promise.all(best.map(x => callMcpTool(null, 'web_fetch', { url: x.url, maxLength: 2500 })
+    .then(p => (p?.content ? { url: x.url, title: p.title || x.title, content: p.content } : null)).catch(() => null)))).filter(Boolean);
   const content = [
     `Web research (${queries.length} searches: ${queries.join(' | ')}):`,
     ...results.slice(0, 30).map((x, i) => `${i + 1}. ${x.title} — ${x.url}\n   ${String(x.snippet || '').slice(0, 280)}`),

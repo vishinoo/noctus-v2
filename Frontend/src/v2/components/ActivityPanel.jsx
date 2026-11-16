@@ -8,6 +8,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Icon, outputIcon } from '../lib/icons.jsx';
 import { appsApi, timeAgo } from '../lib/appsApi.js';
+import { useLoopFeed } from '../lib/loopFeed.js';
 import { Panel } from '../layouts/index.jsx';
 
 
@@ -42,12 +43,12 @@ function Job({ j, id, onOpen, onChange }) {
 
 export default function ActivityPanel({ inst, outputs, onOpen, fresh }) {
   const id = inst.instanceId;
-  const [jobs, setJobs] = useState([]);
+  // Shared with the mission panel: one request per tick for the whole page (lib/loopFeed.js).
+  const [feed, load] = useLoopFeed(id);
+  const jobs = feed?.jobs || [];
   const [autopilot, setAutopilot] = useState(inst.loop?.autopilot !== false);
-  const load = useCallback(() => appsApi.loop(id).then(r => { setJobs(r.jobs || []); setAutopilot(r.loop?.autopilot !== false); }).catch(() => {}), [id]);
-  useEffect(() => { load(); }, [load, outputs.length]);
-  const busy = jobs.some(j => j.status === 'running' || j.status === 'waiting') || outputs.some(o => o.status === 'running');
-  useEffect(() => { const t = setInterval(load, busy ? 3000 : 30000); return () => clearInterval(t); }, [load, busy]);
+  useEffect(() => { if (feed?.loop) setAutopilot(feed.loop.autopilot !== false); }, [feed]);
+  useEffect(() => { load(); }, [outputs.length]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const liveJobs = jobs.filter(j => j.status === 'running' || j.status === 'waiting');
   const doneJobs = jobs.filter(j => !liveJobs.includes(j)).slice(0, 2);

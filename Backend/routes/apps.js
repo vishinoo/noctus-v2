@@ -65,7 +65,7 @@ import { cleanDashboard, dashboardOf } from '../data/apps/dashboard.js';
 import {
   listPublishedApps, getPublishedApp, savePublishedApp, deletePublishedApp, getAppStats, bumpAppStat,
   getLikedAppIds, setAppLike, listAppInstances, getAppInstance, putAppInstance, deleteAppInstance,
-  listAppOutputs, getAppOutput, putAppOutput, deleteAppOutput, countRunsSince, putKnowledge, deleteKnowledge,
+  listAppOutputs, outputStatsByApp, getAppOutput, putAppOutput, deleteAppOutput, countRunsSince, putKnowledge, deleteKnowledge,
 } from '../data/appStore.js';
 import { getConnectedBindings } from '../data/credentials.js';
 import { getSubscription, getUser, upsertUser } from '../data/store.js';
@@ -185,7 +185,8 @@ export async function instanceView(inst) {
     listAppOutputs(inst, 60),
   ]);
   return {
-    instance: { ...inst, dashboard: dashboardOf(inst), agents: inst.agents.map(a => ({ ...a, formats: formatsOf(inst, a), formatMode: a.formatMode || 'auto',
+    // Jobs and the loop's undo history (before/after rows) are served by GET /:id/loop, not on every view.
+    instance: { ...inst, jobs: undefined, loop: inst.loop && { ...inst.loop, changes: (inst.loop.changes || []).map(({ parts, ...c }) => c) }, dashboard: dashboardOf(inst), agents: inst.agents.map(a => ({ ...a, formats: formatsOf(inst, a), formatMode: a.formatMode || 'auto',
       // Every agent reads as plain words: its own brief, or one written from its settings.
       // The app's lists in it show as live #[List] references (older briefs included),
       // and a blank "fact" that is really a list isn't offered for filling in.
@@ -205,8 +206,22 @@ export async function instanceView(inst) {
     integrations: (() => { const { keys, need } = appIntegrationKeys(inst); return describeIntegrations(keys, bindings).map(x => ({ ...x, needed: need.has(x.key) })); })(),
     // Everything an app could use, for the Integrations section's "Add" list.
     availableIntegrations: describeIntegrations(Object.keys(APP_INTEGRATIONS), bindings),
-    outputs,
+    outputs: listedOutputs(outputs),
   };
+}
+
+/**
+ * Results as a list: the full text only where the page shows it (the newest few, and each
+ * agent's latest for its dashboard widget); the rest carry a preview. Opening a result
+ * fetches it whole (GET /:id/outputs/:oid), so the page loads a fraction of the bytes.
+ */
+export function listedOutputs(outputs) {
+  const agents = new Set();
+  return outputs.map((o, i) => {
+    const latestOfAgent = o.agentKey && !agents.has(o.agentKey);
+    if (o.agentKey) agents.add(o.agentKey);
+    return i < 5 || latestOfAgent || o.status === 'running' ? o : { ...o, body: String(o.body || '').slice(0, 600), trimmed: true };
+  });
 }
 const badRequest = (msg) => Object.assign(new Error(msg), { status: 400 });
 
@@ -444,14 +459,13 @@ async function withDashboardEdit(inst, result) {
 
 appRoutes.get('/', verifyToken, wrap(async (req, res) => {
   const mine = await listAppInstances(req.user.uid);
-  const apps = await Promise.all(mine.map(async inst => {
-    const outs = await listAppOutputs(inst, 60);
-    return {
-      instanceId: inst.instanceId, appId: inst.appId, name: inst.name, icon: inst.icon, tint: inst.tint, tagline: inst.tagline,
-      category: inst.category, layout: inst.layout, published: inst.published || null,
-      agentsOn: inst.agents.filter(a => a.enabled !== false).length, outputs: outs.length,
-      lastActivity: outs[0]?.createdAt || inst.updatedAt,
-    };
+  // One light query for every app's result count and last activity (not each app's full results).
+  const stats = await outputStatsByApp(req.user.uid, mine.map(i => i.instanceId));
+  const apps = mine.map(inst => ({
+    instanceId: inst.instanceId, appId: inst.appId, name: inst.name, icon: inst.icon, tint: inst.tint, tagline: inst.tagline,
+    category: inst.category, layout: inst.layout, published: inst.published || null,
+    agentsOn: inst.agents.filter(a => a.enabled !== false).length, outputs: stats[inst.instanceId]?.count || 0,
+    lastActivity: stats[inst.instanceId]?.last || inst.updatedAt,
   }));
   apps.sort((a, b) => (b.lastActivity || '').localeCompare(a.lastActivity || ''));
   res.json({ apps });
@@ -994,7 +1008,7 @@ appRoutes.delete('/:id/files/:fileId', verifyToken, wrap(async (req, res) => {
 
 appRoutes.get('/:id/outputs', verifyToken, wrap(async (req, res) => {
   const inst = await ownInstance(req);
-  res.json({ outputs: await listAppOutputs(inst, 100) });
+  res.json({ outputs: listedOutputs(await listAppOutputs(inst, 100)) });
 }));
 
 async function ownOutput(req) {

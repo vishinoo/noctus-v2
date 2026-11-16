@@ -57,7 +57,8 @@ export function OutputDrawer({ instanceId, outputId, outputs, inst, onClose, onR
   const [sentAll, setSentAll] = useState(0);   // redraws the emails after "Send all"
 
   // The list carries the latest status; fetch once for the full body.
-  useEffect(() => { if (listed) setOut(listed); }, [listed]);
+  // A trimmed list entry (older results carry a preview) only updates the status, never the full text.
+  useEffect(() => { if (listed) setOut(o => (listed.trimmed && o?.outputId === listed.outputId && !o.trimmed ? { ...o, status: listed.status, title: listed.title, acted: listed.acted ?? o.acted } : listed)); }, [listed]);
   useEffect(() => { appsApi.output(instanceId, outputId).then(d => setOut(d.output)).catch(() => {}); }, [instanceId, outputId]);
   // A batch run fills in as it goes (emails appear as they're written): fetch it while it runs.
   const running = out?.status === 'running';

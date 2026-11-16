@@ -11,7 +11,7 @@
  * several, set APP_SCHEDULER=off on all but one.
  */
 import cron from 'node-cron';
-import { listAllAppInstances } from '../data/appStore.js';
+import { listAllInstanceFields, getAppInstance } from '../data/appStore.js';
 import { runAgent, automationsOf, eachRows } from './appRunner.js';
 import { checkReplies } from './replies.js';
 import { syncSheets } from './sheets.js';
@@ -77,34 +77,47 @@ export function zonedParts(date, timeZone = 'UTC') {
 }
 
 export async function tick(now = new Date()) {
-  const instances = await listAllAppInstances().catch(err => {
+  // Only what's needed to decide (agents, time zone, sheets): the full app is loaded
+  // once something is actually due, not every app's rows every minute.
+  const index = await listAllInstanceFields(['agents', 'timezone', 'sheets']).catch(err => {
     console.warn('[appScheduler] could not list instances:', err.message);
     return [];
   });
-  for (const inst of instances) {
+  for (const lite of index) {
     // Linked Google Sheets refresh every 15 minutes (stale ones only).
-    if (inst.sheets && Object.keys(inst.sheets).length) syncSheets(inst, { staleOnly: true }).catch(err => console.warn('[appScheduler] sheet sync:', err.message));
-    const parts = zonedParts(now, inst.timezone || process.env.APP_SCHEDULE_TZ || 'UTC');
-    for (const agent of inst.agents || []) {
+    if (lite.sheets && Object.keys(lite.sheets).length) {
+      getAppInstance(lite.instanceId).then(full => full && syncSheets(full, { staleOnly: true })).catch(err => console.warn('[appScheduler] sheet sync:', err.message));
+    }
+    const parts = zonedParts(now, lite.timezone || process.env.APP_SCHEDULE_TZ || 'UTC');
+    const due = [];
+    for (const agent of lite.agents || []) {
       if (agent.enabled === false) continue;
       for (const s of automationsOf(agent).filter(x => x.type === 'schedule' && x.on)) {
         if (!cronMatches(s.cron, parts)) continue;
-        const key = `${inst.instanceId}:${agent.key}:${s.id}`;
+        const key = `${lite.instanceId}:${agent.key}:${s.id}`;
         if (fired.get(key) === parts.key) continue;
         fired.set(key, parts.key);
-        // An agent that owns a batch command that waits on time (a daily follow-up)
-        // works through the rows that are due; with none due today, there's nothing
-        // to run. A launch ("/reach <campaign>") is never run by the clock.
-        const batch = (inst.commands || []).find(c => c.agent === agent.key && c.each?.due);
-        const each = batch ? eachRows(inst, batch.each, '') : null;
-        if (each && !each.rows.length) continue;
-        // Charged to the app's owner; skipped (not failed) when they're out of credits.
-        withMeter({ uid: inst.uid, action: 'automation', app: inst.instanceId }, async () => {
-          const allowed = await creditAllowance(inst.uid);
-          if (!allowed.ok) return noteOutOfCredits(inst.uid);
-          return runAgent(inst, agent.key, { request: s.task || `Run ${agent.name}`, source: 'schedule', outputType: agent.outputType || 'Scheduled run', each });
-        }).catch(err => console.warn(`[appScheduler] ${inst.name} · ${agent.name} skipped:`, err.message));
+        due.push({ agentKey: agent.key, s });
       }
+    }
+    if (!due.length) continue;
+    const inst = await getAppInstance(lite.instanceId).catch(() => null);
+    if (!inst) continue;
+    for (const { agentKey, s } of due) {
+      const agent = (inst.agents || []).find(a => a.key === agentKey);
+      if (!agent || agent.enabled === false) continue;
+      // An agent that owns a batch command that waits on time (a daily follow-up)
+      // works through the rows that are due; with none due today, there's nothing
+      // to run. A launch ("/reach <campaign>") is never run by the clock.
+      const batch = (inst.commands || []).find(c => c.agent === agent.key && c.each?.due);
+      const each = batch ? eachRows(inst, batch.each, '') : null;
+      if (each && !each.rows.length) continue;
+      // Charged to the app's owner; skipped (not failed) when they're out of credits.
+      withMeter({ uid: inst.uid, action: 'automation', app: inst.instanceId }, async () => {
+        const allowed = await creditAllowance(inst.uid);
+        if (!allowed.ok) return noteOutOfCredits(inst.uid);
+        return runAgent(inst, agent.key, { request: s.task || `Run ${agent.name}`, source: 'schedule', outputType: agent.outputType || 'Scheduled run', each });
+      }).catch(err => console.warn(`[appScheduler] ${inst.name} · ${agent.name} skipped:`, err.message));
     }
   }
 }

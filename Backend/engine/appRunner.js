@@ -583,38 +583,36 @@ export async function runAgent(inst, agentKey, { request, command = null, args =
       ...((agent.facts || []).some(f => f.value) ? { remembers: agent.facts.filter(f => f.value).map(f => `${f.label}: ${f.value}`).join('\n') } : {}),
       ...(focus ? { focus: `Work only on ${focus.label}${focus.description ? ` (${focus.description})` : ''}${focus.subcategories.length ? `, including ${focus.subcategories.join(', ')}` : ''}. Its data: ${JSON.stringify(focus.rows).slice(0, 5000)}` } : {}),
     };
-    // Finance apps: live quotes for every ticker in the app's data.
+    // Everything the run reads from outside, fetched at once rather than one after another:
+    // live quotes and technicals for the app's tickers, the market board for agents that read
+    // the market, the calendar, the connected accounts' numbers, the app's uploaded knowledge.
     const symbols = Object.entries(inst.collections || {}).flatMap(([k, c]) => { const tf = tickerField(c); return tf ? (inst.data?.[k] || []).map(r => r[tf]) : []; });
-    if (symbols.length) {
-      const q = await quotes(symbols).catch(() => ({}));
-      if (Object.keys(q).length) payload.liveQuotes = Object.values(q).map(x => `${x.symbol} ${x.name}: ${x.price} ${x.currency}, day ${x.dayPct}%, 5-day ${x.weekPct}%, 52w ${x.low52}-${x.high52}`).join('\n');
-      // The technical picture of each, computed from a year of daily candles (lib/market.js):
-      // agents reason over real numbers instead of describing charts they can't see.
-      const tech = await technicalLines(symbols, { max: 25 }).catch(() => []);
-      if (tech.length) payload.technicals = `Computed from daily data just now (use these numbers, never invent levels):\n${tech.join('\n')}`;
-    }
-    // Agents that read the market as a whole (macro, regime, risk, a trading desk) get the tape.
-    if (symbols.length && /macro|regime|market|strateg|risk|portfolio|trad|quant|hedge|desk/i.test(`${agent.name} ${agent.role}`)) {
-      const board = await technicalLines(MARKET_BOARD, { max: 25 }).catch(() => []);
-      if (board.length) payload.marketBoard = `The market right now (indexes, rates via TLT/IEF, credit via HYG, volatility, dollar via UUP, commodities, sector ETFs):\n${board.join('\n')}`;
-    }
-    // What's already on their calendar (classes, work, meetings), when Google is connected:
-    // plans go around it instead of on top of it.
+    const readsMarket = symbols.length && /macro|regime|market|strateg|risk|portfolio|trad|quant|hedge|desk/i.test(`${agent.name} ${agent.role}`);
     const tz = inst.timezone || 'UTC';
-    const cal = await readCalendar(inst.uid, { days: 14, timeZone: tz }).catch(() => null);
+    const [q, tech, board, cal, business, knowledge] = await Promise.all([
+      symbols.length ? quotes(symbols).catch(() => ({})) : {},
+      symbols.length ? technicalLines(symbols, { max: 25 }).catch(() => []) : [],
+      readsMarket ? technicalLines(MARKET_BOARD, { max: 25 }).catch(() => []) : [],
+      readCalendar(inst.uid, { days: 14, timeZone: tz }).catch(() => null),
+      connectedData(inst).catch(() => ''),
+      listKnowledge(inst, appMemoryId(inst.instanceId)).catch(() => []),
+    ]);
+    if (Object.keys(q).length) payload.liveQuotes = Object.values(q).map(x => `${x.symbol} ${x.name}: ${x.price} ${x.currency}, day ${x.dayPct}%, 5-day ${x.weekPct}%, 52w ${x.low52}-${x.high52}`).join('\n');
+    // Technicals computed from a year of daily candles (lib/market.js): agents reason over real numbers.
+    if (tech.length) payload.technicals = `Computed from daily data just now (use these numbers, never invent levels):\n${tech.join('\n')}`;
+    if (board.length) payload.marketBoard = `The market right now (indexes, rates via TLT/IEF, credit via HYG, volatility, dollar via UUP, commodities, sector ETFs):\n${board.join('\n')}`;
+    // What's already on their calendar (classes, work, meetings): plans go around it.
     if (cal?.length) {
       const when = (iso, allDay) => allDay ? new Date(`${String(iso).slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
         : new Date(iso).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz });
       payload.yourCalendar = `Already booked in the next 14 days (plan around these, never on top of them):\n${cal.slice(0, 60).map(e => `${when(e.start, e.allDay)}${e.allDay ? ' (all day)' : `–${new Date(e.end).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz })}`} ${e.title}`).join('\n')}`;
     }
     // The business's live numbers from its connected accounts (Shopify, Stripe, QuickBooks).
-    const business = await connectedData(inst).catch(() => '');
     if (business) payload.connectedData = `Live from the connected accounts (real figures: work from these, cite them):\n${business}`;
     const reqText = `${payload.request} ${args || ''}`;
     payload.files = filesFor(inst, agent, reqText).slice(0, 30).map(f => `${f.name} (${f.uploadLabel}${f.ref ? ` · ${f.ref}` : ''})`).join('; ') || 'none uploaded';
     let result;
     try {
-      const knowledge = await listKnowledge(inst, appMemoryId(inst.instanceId)).catch(() => []);
       // Pinned memory rides in the payload in full, ahead of everything else.
       const pinned = memoryFilesOf(inst, agent);
       if (pinned.length) {

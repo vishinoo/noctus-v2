@@ -17,6 +17,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Icon } from '../lib/icons.jsx';
 import { appsApi, timeAgo } from '../lib/appsApi.js';
+import { useLoopFeed } from '../lib/loopFeed.js';
 import { sendToApp } from '../lib/v2store.js';
 
 const TRAJ = {
@@ -88,25 +89,22 @@ export default function MissionPanel({ inst, run, onOpen }) {
 
   const applyView = (view) => view && sendToApp({ type: 'view', view, keepMode: true });
 
-  const load = useCallback(async () => {
-    try {
-      const r = await appsApi.loop(id);
-      const prev = seen.current;
-      // A review that changed the plan, or a worker that finished, changed the rows: redraw the app.
-      const finished = r.jobs.filter(j => j.status !== 'running').map(j => j.id).join();
-      const planChanged = prev.reviewedAt && r.loop.reviewedAt !== prev.reviewedAt && r.loop.changes[0]?.status === 'new' && r.loop.changes[0].at > prev.reviewedAt;
-      if (planChanged || (prev.jobs && finished !== prev.jobs)) applyView(await appsApi.get(id).catch(() => null));
-      seen.current = { reviewedAt: r.loop.reviewedAt || null, jobs: finished };
-      setLoop(r.loop); setJobs(r.jobs);
-    } catch { /* keeps what it had */ }
-  }, [id]);
+  // The loop comes from the app's one shared poller (lib/loopFeed.js), also read by Activity.
+  const [feed, load] = useLoopFeed(id);
+  useEffect(() => {
+    if (!feed) return;
+    const prev = seen.current;
+    // A review that changed the plan, or a worker that finished, changed the rows: redraw the app.
+    const finished = feed.jobs.filter(j => j.status !== 'running').map(j => j.id).join();
+    const planChanged = prev.reviewedAt && feed.loop.reviewedAt !== prev.reviewedAt && feed.loop.changes[0]?.status === 'new' && feed.loop.changes[0].at > prev.reviewedAt;
+    if (planChanged || (prev.jobs && finished !== prev.jobs)) appsApi.get(id).then(applyView).catch(() => {});
+    seen.current = { reviewedAt: feed.loop.reviewedAt || null, jobs: finished };
+    setLoop(feed.loop); setJobs(feed.jobs);
+  }, [feed]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Re-read when the data changes (a log starts a review on the server), and keep
-  // watching while a review or a worker runs.
+  // Re-read when the data changes (a log starts a review on the server).
   const dataKey = JSON.stringify(Object.values(inst.data || {}).map(r => r?.length || 0)) + (inst.updatedAt || '');
-  useEffect(() => { load(); const t = setTimeout(load, 7000); return () => clearTimeout(t); }, [load, dataKey]);
-  const active = loop?.reviewing || jobs.some(j => j.status === 'running');
-  useEffect(() => { const t = setInterval(load, active ? 3000 : 45000); return () => clearInterval(t); }, [load, active]);
+  useEffect(() => { const t = setTimeout(load, 7000); return () => clearTimeout(t); }, [dataKey]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const review = async () => {
     setBusy('review');

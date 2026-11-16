@@ -136,13 +136,34 @@ export async function listAppInstances(uid) {
   return (data || []).map(r => r.data);
 }
 
-/** Every instance, for the scheduler. Dev-file instances included. */
+// Background jobs (schedules, replies, goal reviews) touch the shared database only on the
+// production server: a local dev server must never run, or charge for, real users' agents.
+const remoteJobs = () => process.env.NODE_ENV === 'production' || process.env.REMOTE_JOBS === 'on';
+
+/** Every instance, in full, for background jobs. Dev-file instances included. */
 export async function listAllAppInstances() {
   const all = [...fsListAllAppInstances()];
   const sb = supabase();
-  if (sb) {
+  if (sb && remoteJobs()) {
     const { data } = await sb.from('app_instances').select('data');
     all.push(...(data || []).map(r => r.data));
+  }
+  return all;
+}
+
+/**
+ * Just some top-level fields of every instance (plus instanceId and uid), for a
+ * background job that only needs to decide what to load: the scheduler reads
+ * agents and time zones every minute without pulling every app's data rows.
+ */
+export async function listAllInstanceFields(fields) {
+  const pick = (i) => ({ instanceId: i.instanceId, uid: i.uid, ...Object.fromEntries(fields.map(f => [f, i[f]])) });
+  const all = fsListAllAppInstances().map(pick);
+  const sb = supabase();
+  if (sb && remoteJobs()) {
+    const { data, error } = await sb.from('app_instances').select(['instance_id', 'uid', ...fields.map(f => `${f}:data->${f}`)].join(', '));
+    if (error) throw new Error(`[appStore] listAllInstanceFields: ${error.message}`);
+    all.push(...(data || []).map(r => ({ instanceId: r.instance_id, uid: r.uid, ...Object.fromEntries(fields.map(f => [f, r[f] ?? null])) })));
   }
   return all;
 }
@@ -199,6 +220,30 @@ export async function listAppOutputs(inst, limit = 60) {
     }
   }
   return rows.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')).slice(0, limit);
+}
+
+/**
+ * Per app: how many results and the latest one's time, for the app list. One light
+ * query (two columns) instead of every app's full results with their text.
+ */
+export async function outputStatsByApp(uid, instanceIds) {
+  const out = Object.fromEntries(instanceIds.map(id => [id, { count: 0, last: null }]));
+  if (useFs(uid)) {
+    for (const id of instanceIds) {
+      const list = fsListAppOutputs(id);
+      out[id] = { count: list.length, last: list.reduce((m, o) => (o.createdAt > (m || '') ? o.createdAt : m), null) };
+    }
+    return out;
+  }
+  const { data, error } = await supabase().from('app_outputs').select('instance_id, created_at').eq('uid', uid).order('created_at', { ascending: false }).limit(5000);
+  fail('outputStatsByApp', error);
+  for (const r of data || []) {
+    const s = out[r.instance_id];
+    if (!s) continue;
+    s.count++;
+    if (!s.last) s.last = r.created_at;
+  }
+  return out;
 }
 
 export async function getAppOutput(outputId, uid) {

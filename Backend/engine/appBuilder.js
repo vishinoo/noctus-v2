@@ -565,13 +565,13 @@ async function designFromPlaybook(pb, text, today, mission) {
 }
 
 async function designApp(uid, text) {
-  const brief = await briefFor(uid, text);
   const today = new Date().toLocaleDateString('en-CA');
   // A domain with an expert playbook (a trading desk…) starts from the practitioner's team.
   const pb = matchPlaybook(text);
   if (pb) return designFromPlaybook(pb, text, today, pb.mission ? null : await compileGoal(text, { today }).catch(() => null));
-  // GOAL COMPILER (engine/goalCompiler.js): the mission the app is built and run against.
-  const mission = await compileGoal(text, { today });
+  // GOAL COMPILER (engine/goalCompiler.js): the mission the app is built and run against,
+  // compiled while what Noctus has learned about apps like this is read.
+  const [brief, mission] = await Promise.all([briefFor(uid, text), compileGoal(text, { today })]);
   const plan = mission ? `\n\nTHE MISSION (compiled from their objective). Build the system that pursues it:
 - Cover every job: each becomes an agent, an agent command, a batch, a schedule or a data command. Merge related jobs into one agent so there are at most 6 agents.
 - Every metric must be measurable from your lists: a list and fields it can be counted or summed from (a date field on anything logged over time).
@@ -617,10 +617,10 @@ ${JSON.stringify({ outcome: mission.outcome, deadline: mission.deadline, objecti
 export async function buildAppFromDescription(uid, prompt, { timezone } = {}) {
   const text = String(prompt || '').trim();
 
-  const { spec, collections, uploads, agents, commands, mission } = await designApp(uid, text);
+  // Their other apps (for a look that doesn't repeat one) are read while the app is designed.
+  const [{ spec, collections, uploads, agents, commands, mission }, others] = await Promise.all([designApp(uid, text), listAppInstances(uid).catch(() => [])]);
 
   // A look that suits the subject and doesn't repeat one of the user's other apps.
-  const others = await listAppInstances(uid).catch(() => []);
   const look = lookFor({ spec, text: `${spec.name || ''} ${text}`, others });
 
   const inst = instanceFromApp({
