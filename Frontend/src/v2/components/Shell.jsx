@@ -128,6 +128,7 @@ export default function Shell() {
 
         <nav className="v2-nav">
           <Nav to="/home" icon="home">Home</Nav>
+          <Nav to="/life" icon="sun">Today</Nav>
           <Nav to="/explore" icon="search">Explore</Nav>
           <Nav to="/apps" icon="apps" end>My Apps</Nav>
         </nav>

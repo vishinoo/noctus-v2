@@ -25,6 +25,7 @@ import Settings from './v2/pages/Settings.jsx';
 import Publish from './v2/pages/Publish.jsx';
 import Creator from './v2/pages/Creator.jsx';
 import Learning from './v2/pages/Learning.jsx';
+import Life from './v2/pages/Life.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import NoctusSpinner from './components/NoctusSpinner.jsx';
 
@@ -171,6 +172,7 @@ export default function App() {
       <Route path="/pricing" element={<PublicPricingPage />} />
       <Route element={<PrivateRoute><Shell /></PrivateRoute>}>
         <Route path="/home"               element={<Home />} />
+        <Route path="/life"               element={<Life />} />
         <Route path="/build"              element={<Build />} />
         <Route path="/explore"            element={<Explore />} />
         <Route path="/explore/:appId"     element={<Listing />} />
