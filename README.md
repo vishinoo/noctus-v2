@@ -1,285 +1,58 @@
-# NOCTUS
+# Noctus V2: describe a goal, get an AI app that works on it
 
-AI automation platform for small businesses. Users install pre-built "agents", connect their tools (Twilio, Gmail, HubSpot, Shopify…), and those agents run automatically — sending SMS follow-ups, qualifying leads, posting on social, recovering abandoned carts, and more.
+> **Archived.** This is the second version of [Noctus](https://noctusai.org). It ran from September to December 2026, after [Noctus V1](https://github.com/vishinoo/noctus-v1), and is being replaced by Noctus V3. The `production` branch is what was live on noctusai.org.
 
----
+V1 sold ready-made agents. V2 started from the person instead: **"What are you trying to accomplish?"** You describe it ("track my tech swing trades", "get my fertilizer rates within 5% of target") and Noctus designs a whole **AI app** for it. The app has its own lists of data, upload slots, a team of agents, slash commands and a dashboard. It keeps working after you close the tab: agents run on schedules, read what you upload, and push you toward the goal with a daily mission.
+
+| Home | Explore |
+|---|---|
+| ![Home: describe a goal, continue your apps, start from a template](docs/screenshots/home.jpg) | ![Explore: apps people built and published, ready to add](docs/screenshots/explore.jpg) |
+| **An app: Tech Swing Desk** | **An app: Precision Agronomy Hub** |
+| ![Tech Swing Desk: goal steps, today's mission, risk tickets, activity](docs/screenshots/app-tech-swing-desk.jpg) | ![Precision Agronomy Hub: a goal with a question for you, schedules, uploads](docs/screenshots/app-precision-agronomy.jpg) |
 
 ## How it works
 
-```
-User installs an agent
-  → agent has a workflow (nodes + edges)
-  → user connects credentials (Twilio, Gmail, etc.)
-  → backend auto-activates the agent when all required creds are present
-  → agent runs: trigger fires → nodes execute in topological order
-                               → AI nodes call Groq → Cerebras → Together → Anthropic → OpenAI → Ollama
-                               → action nodes call real APIs (SMS, email, CRM, Shopify…)
-                               → condition nodes branch the path
-                               → loop nodes iterate over collections
-```
+1. **Build.** One model call designs the app from your description: the collections it tracks and their fields, the upload categories, the agents and which lists each one fills, the commands, a dashboard of widgets, and an icon and colour. Everything is checked against everything else before it's saved: a widget can only show a list that exists, and a command can only name a real agent.
+2. **Run.** Commands (`/scan`, `/risk`, `/quiz FIN 312`) and schedules ("Mondays 7:00 am", in your own timezone) run agents in the background. Their results become outputs, and the rows they find are filed into the app's lists.
+3. **Goal loop.** Noctus reads the goal, the latest data and results, scores what matters, names the bottleneck and sets **today's mission**. When it needs a number only you have, it asks. It replans as you log progress, and every plan change can be kept or undone.
+4. **Share.** Publish an app to Explore. Others **add** it and it becomes their own copy to change.
+5. **Indy.** An assistant on every page that can carry out multi-step jobs through your apps: their commands, agents, lists and goals.
 
----
+**Also inside:** credits metered from the real tokens each AI call uses (a ledger with monthly plan credits and top-ups, sold through Stripe Checkout), a learning loop that records which app designs worked and briefs the builder before the next one, file ingestion (CSV, XLSX, PDF, DOCX), Google Sheets sync, OAuth connections, and undo.
 
-## Project structure
+## Stack
+
+React (Vite, Zustand) frontend and an Express backend. Supabase (Postgres, auth, row-level security) in production, with a JSON file store for local development. The AI provider chain runs through Groq, Cerebras, Together, Anthropic, OpenAI, Gemini and Ollama. Stripe for billing, deployed on Railway.
+
+## Layout
 
 ```
-NOCTUS/
-├── docs/
-│   ├── SETUP.md              # Step-by-step local setup guide (start here)
-│   ├── supabase-schema.sql   # Database schema — run once in Supabase SQL editor
-│   └── supabase-usage-logs.sql
-│
-├── Backend/                  # Express.js API — port 4000
-│   ├── server.js             # Entry point — mounts routes, WebSocket servers, billing cron
-│   ├── polyfill.cjs          # Node 18 compat shim (required by cheerio/undici)
-│   │
-│   ├── data/                 # Persistence layer — Supabase in prod, JSON file in dev
-│   │   ├── agents.js         # BUILTIN_AGENTS catalog (112 templates) + SPARKS (8 bundles) + marketplace seed
-│   │   ├── company.js        # Company context store (Supabase company_profiles + dev-Map fallback)
-│   │   ├── goals.js          # Goals store — draft/active/complete/cancelled lifecycle
-│   │   ├── store.js          # DB helpers — user, agent, execution log CRUD via Supabase
-│   │   ├── fileStore.js      # Local JSON file fallback (dev-db.json) — used when no Supabase
-│   │   ├── credentials.js    # AES-256-GCM credential vault (encrypt/decrypt/store/delete)
-│   │   ├── contacts.js       # Built-in CRM — contact CRUD, de-duped by email
-│   │   ├── memory.js         # Per-agent key-value memory store
-│   │   ├── usage.js          # Execution cost tracking for Stripe billing
-│   │   └── fileStore.js      # File/document store for agent knowledge base uploads
-│   │
-│   ├── engine/               # Core execution engine
-│   │   ├── executor.js       # Workflow runner — topological sort, node dispatch, KPI tracking
-│   │   ├── integrations.js   # Real API handlers: SMS, email, calendar, Slack, Shopify, CRM…
-│   │   │                     #   also: buildAiPrompt (50+ prompt types), evaluateCondition, resolveVars
-│   │   ├── triggers.js       # Inbound webhooks (Twilio, Telnyx, Shopify, email) + cron scheduler
-│   │   ├── mcp.js            # MCP tool protocol — web search, RSS, custom tool calls
-│   │   ├── chat.js           # In-house WebSocket chat (WS at /ws/chat)
-│   │   └── calls.js          # In-house WebRTC call signaling (WS at /ws/calls)
-│   │
-│   ├── routes/               # HTTP route handlers (all require Bearer auth except /health)
-│   │   ├── company.js        # /api/company/* — company context GET/PUT
-│   │   ├── goals.js          # /api/goals/* — AI planner + plan activation (POST creates plan, POST /:id/activate installs agents)
-│   │   ├── agents.js         # /api/agents/* — install, run, edit, delete agents; GET /sparks lists Sparks
-│   │   ├── auth.js           # /api/auth/*   — Supabase token sync, profile, account deletion
-│   │   ├── billing.js        # /api/billing/* — Stripe checkout, subscription management
-│   │   ├── credentials.js    # /api/credentials/* — connect/disconnect integrations (encrypted)
-│   │   ├── oauth.js          # /api/oauth/* + /oauth/* — OAuth2 flows (Google, Slack, HubSpot…)
-│   │   ├── workflow.js       # /api/workflow/* — test nodes, fetch logs, agent memory, MCP tools
-│   │   ├── onboarding.js     # /api/onboarding/* — AI-powered agent recommendations from biz description
-│   │   ├── chat.js           # /api/chat/* — room listing, message history
-│   │   ├── contacts.js       # /api/contacts/* — contact CRUD, CSV export
-│   │   ├── documents.js      # /api/documents/* — knowledge base file upload per agent
-│   │   └── stripe.js         # /webhooks/stripe — Stripe event handler (checkout, subscription)
-│   │
-│   ├── middleware/
-│   │   ├── auth.js           # verifyToken — validates Supabase JWT, dev-token bypass in dev
-│   │   └── security.js       # Helmet CSP, CORS, rate limiters, request ID stamping
-│   │
-│   └── lib/
-│       ├── supabase.js       # Supabase client singleton (lazy-init, returns null if not configured)
-│       └── parseWorkflow.js  # n8n / Zapier JSON import → Noctus workflow format
-│
-└── Frontend/                 # React + Vite — port 5173
-    └── src/
-        ├── App.jsx           # Router, PrivateRoute guard, Supabase auth listener
-        ├── main.jsx          # React entry point
-        ├── lib/
-        │   ├── supabase.js   # Supabase client + signInWithGoogle, sendMagicLink, logout helpers
-        │   ├── api.js        # Axios instance — auto-attaches Supabase Bearer token to every request
-        │   ├── store.js      # Zustand global state (user, setUser)
-        │   ├── agentIcons.jsx      # SVG icon map keyed by agent category
-        │   └── integrationIcons.jsx # SVG icon map keyed by integration name
-        ├── components/
-        │   ├── AppShell.jsx  # Sidebar nav + layout wrapper
-        │   └── NodeEditor.jsx # Visual workflow editor — drag nodes, draw edges, edit scripts
-        └── pages/
-            ├── AuthPage.jsx           # Magic link + Google OAuth sign-in
-            ├── OnboardingPage.jsx     # Business description → AI recommends agents → tool selection
-            ├── HomePage.jsx           # Dashboard: KPI charts, agent status cards, quick-run
-            ├── MyAgentsPage.jsx       # Installed agents list with status + run button
-            ├── AgentDetailPage.jsx    # Single agent: KPIs, node editor, execution logs, knowledge base
-            ├── DiscoverPage.jsx       # Marketplace: browse + install agents by category
-            ├── ConnectionsPage.jsx    # Connect integrations (email, SMS, Slack, CRM, Shopify…)
-            ├── ProfilePage.jsx        # User profile, avatar, business info
-            ├── BillingPage.jsx        # Subscription plans + usage breakdown
-            ├── SettingsPage.jsx       # Notification prefs, account deletion
-            ├── MarketplaceAgentPage.jsx # Single marketplace agent detail + install
-            ├── ProfileSetupPage.jsx   # Post-signup profile completion
-            ├── PublishPage.jsx        # Publish a custom agent to the marketplace
-            ├── GoalsPage.jsx          # Noctus Core — "I want X" → AI plan → activate agents
-            └── CompanyPage.jsx        # Company context editor (injected into every AI call)
+Backend/
+  engine/     appBuilder (design an app), appRunner (commands, agents, outputs),
+              goalLoop, appScheduler, worker (Indy's multi-step jobs), ingest
+  billing/    credit pricing, ledger, meter, plan gate, Stripe payments
+  learning/   what worked, briefs for the builder
+  routes/     /api/apps, /api/credits, /api/learning, /api/oauth, …
+  db/migrations/
+Frontend/src/
+  v2/pages/   Home, Build, Explore, Listing, MyApps, AppPage, Publish, Settings
+  v2/layouts/ the dashboard widget system
+docs/         setup guide and design specs
 ```
 
----
+## Running it locally
 
-## Key concepts
+Copy `Backend/.env.example` and `Frontend/.env.example` to `.env`. Leave the Supabase values empty to use the local file store, and add at least one AI provider key. Then:
 
-### Company OS architecture
-
-Noctus is built as a 4-layer company operating system, not just an agent marketplace:
-
-| Layer | What it is | Key file |
-|-------|-----------|---------|
-| **Company context** | Persistent profile (name, industry, service area, avg job value, target customer) injected into every agent execution as `context.__company` | `data/company.js`, `routes/company.js` |
-| **Goals / Noctus Core** | User types a plain-English goal ("Get 20 leads this week"), AI decomposes it into a step-by-step plan using available agents, user approves → agents activate | `routes/goals.js`, `data/goals.js` |
-| **Composable agents** | Individual agents with standardized workflow format, can be chained, triggered, and customized | `data/agents.js`, `engine/executor.js` |
-| **Sparks** | Pre-built bundles of 3-6 agents organized around a complete business outcome (Lead Machine, Retention Suite, Hiring Pipeline, etc.) | `data/agents.js` → `SPARKS` export |
-
-**Goal lifecycle:** `draft` → user activates → all plan agents install → `active` → user marks complete → `complete` | `cancelled`
-
-**Company context flow:** User fills `/company` → saved to Supabase `company_profiles` → loaded at execution start → injected as `context.__company` → `extractCompanyContext()` prepends it to every AI prompt.
-
-### Agent templates vs. instances
-`BUILTIN_AGENTS` (in `data/agents.js`) are *templates* — static definitions with a workflow and metadata. When a user clicks "Install", `installAgent()` in `data/store.js` creates an *instance* in Supabase with its own `instanceId`, `status`, and a copy of the workflow the user can edit.
-
-### Workflow format
-```js
-{
-  nodes: [
-    { id: 'n1', type: 'trigger',   label: 'Missed Call',  triggerType: 'missed_call', x: 50,  y: 120 },
-    { id: 'n2', type: 'ai',        label: 'Draft Reply',  promptType: 'auto_reply',   x: 220, y: 120 },
-    { id: 'n3', type: 'condition', label: 'Interested?',  conditionType: 'qualified', x: 390, y: 120 },
-    { id: 'n4', type: 'action',    label: 'Send SMS',     actionType: 'sms',          x: 560, y: 120 },
-  ],
-  edges: [
-    { from: 'n1', to: 'n2' },
-    { from: 'n2', to: 'n3' },
-    { from: 'n3', to: 'n4', label: 'Yes' },
-  ],
-}
+```
+cd Backend && npm install && npm run dev     # API on :4000
+cd Frontend && npm install && npm run dev    # app on :5173
 ```
 
-**Node types:** `trigger` | `ai` | `condition` | `action` | `loop`
+`docs/SETUP.md` has the full setup, including the Supabase schema.
 
-### Node config fields
+## Branches
 
-| Node type | Key field | Values |
-|-----------|-----------|--------|
-| `trigger` | `triggerType` | `missed_call`, `sms`, `shopify_order_paid`, `shopify_order_delivered`, `shopify_cart_abandoned`, `email_inbound`, `cron_hourly`, `cron_daily`, `cron_daily_check`, `cron_daily_schedule`, `cron_weekly`, `cron_midweek`, `cron_monthly` |
-| `ai` | `promptType` | 70+ types — see `buildAiPrompt()` in `engine/integrations.js` |
-| `condition` | `conditionType` | `qualified`, `complex`, `change_found`, `nps_score`, `low_stock`, `sentiment`, `email_type`, `knowledge_confident`, `booking_intent`, `signal_found`, `sentiment_negative`, `score_check`, `churn_risk`, `payment_overdue`, `screened`, `has_anomalies` |
-| `action` | `actionType` | `sms`, `email`, `calendar`, `sheets`, `slack`, `scrape`, `crm`, `shopify`, `wait`, `save_contact`, `memory_write`, `memory_read`, `web_search`, `web_fetch`, `rss_fetch`, `mcp`, `agent`, `social_post`, `accounting`, `phone`, `escalate` |
-| `loop` | `config.over` | Key name of the array in context to iterate over |
-
-### `{{variable}}` substitution
-Any string field in a node's `config` — email `to`, `subject`, `body`; SMS `to`, `body`; Slack `channel`, `text`; Calendar `summary`, `description` — supports `{{variable}}` placeholders. These resolve at runtime from the trigger payload or any previous node's output.
-
-```js
-// Example: email to whoever triggered the agent
-{ actionType: 'email', config: { to: '{{email}}', subject: 'Hi {{name}}!', body: '{{text}}' } }
-```
-
-### Credential bindings
-Each agent has `requiredBindings: ['phone', 'calendar']`. When a user connects an integration, the backend re-checks their agents — any agent whose required bindings are now all satisfied flips from `pending_setup` → `active`.
-
-Binding keys: `phone` `email` `slack` `crm` `calendar` `sheets` `ecommerce_platform` `competitor_urls` `knowledge_base` `content_source` `social_accounts` `review_platforms` `hr_system` `accounting` `data_sources` `inventory_system`
-
-### AI provider waterfall
-`runAiNode()` in `engine/integrations.js` tries providers in order, using the first one that has an API key set:
-
-1. **Groq** — free, 14,400 req/day, Llama 3.3 70B (`GROQ_API_KEY`)
-2. **Cerebras** — free, 1M tokens/day, fastest inference (`CEREBRAS_API_KEY`)
-3. **Together AI** — $0.10/1M tokens for 8B, $0.90/1M for 70B (`TOGETHER_API_KEY`)
-4. **Anthropic Claude Haiku** — best quality-per-dollar paid (`ANTHROPIC_API_KEY`)
-5. **OpenAI GPT-4o Mini** — reliable paid fallback (`OPENAI_API_KEY`)
-6. **Ollama** — local dev only, no API key needed (must be running on `:11434`)
-
-Simple classification tasks (classify, filter, route) use the 8B model; generation tasks use 70B.
-
-### In-house systems (no per-use cost)
-
-| System | File | How it works |
-|--------|------|-------------|
-| **Chat / messaging** | `engine/chat.js` | WebSocket rooms at `/ws/chat`. AI auto-replies when no human is online. SMS falls back to this if Telnyx/Twilio aren't configured. |
-| **Browser calls** | `engine/calls.js` | WebRTC signaling at `/ws/calls`. Exchanges SDP/ICE candidates — audio flows peer-to-peer with no server bandwidth cost. |
-| **Contacts / CRM** | `data/contacts.js` | Built-in contact store, de-duped by email. Agents write contacts automatically via `save_contact` action nodes. |
-| **Agent memory** | `data/memory.js` | Per-agent key-value store. Agents read/write memory across executions. |
-| **Web scraping** | `engine/integrations.js` → `runScrapeNode` | Uses cheerio, no paid scraping API. Blocks SSRF to private IP ranges. |
-| **Web search / RSS** | `engine/mcp.js` | Built-in tools via the MCP protocol. No external search subscription needed. |
-
-### Execution flow (`engine/executor.js`)
-1. Acquire concurrency slot (max 5 per user in-memory, Redis in multi-instance)
-2. Load credentials + agent memories into context
-3. Topological sort nodes (Kahn's algorithm, O(V+E))
-4. Execute each node in order (hard 2-minute deadline):
-   - `trigger` → pass through the event payload
-   - `ai` → `buildAiPrompt()` → provider waterfall
-   - `condition` → `evaluateCondition()` → mark chosen branch in `activeBranch` map
-   - `action` → `dispatchAction()` → calls the matching integration handler
-   - `loop` → resolves target array from context, exposes `{items, current, count}`
-5. Log full execution result to Supabase; update agent KPI counters
-
-### Inbound triggers (`engine/triggers.js`)
-External events fire agents via HTTP webhooks or cron:
-
-| Route | Event |
-|-------|-------|
-| `POST /triggers/twilio/call` | Missed/busy/no-answer call to Twilio number |
-| `POST /triggers/twilio/sms` | Inbound SMS to Twilio number |
-| `POST /triggers/telnyx/call` | Inbound call via Telnyx |
-| `POST /triggers/telnyx/sms` | Inbound SMS via Telnyx |
-| `POST /triggers/shopify` | Shopify order/cart events (HMAC-verified) |
-| `POST /triggers/email/inbound` | Inbound email from Mailgun/SendGrid/Postmark |
-| `POST /triggers/webhook/:instanceId` | Generic webhook (Bearer token auth) |
-| Cron: `0 * * * *` | `cron_hourly` |
-| Cron: `0 8 * * *` | `cron_daily` |
-| Cron: `0 9 * * *` | `cron_daily_check` |
-| Cron: `0 10 * * *` | `cron_daily_schedule` |
-| Cron: `0 8 * * 1` | `cron_weekly` (Mon) |
-| Cron: `0 8 * * 3` | `cron_midweek` (Wed) |
-| Cron: `0 9 1 * *` | `cron_monthly` (1st) |
-
----
-
-## Local setup
-
-> See `docs/SETUP.md` for the full walkthrough including Supabase and optional integrations.
-
-**Quick start:**
-```bash
-# Backend
-cd Backend
-cp .env.example .env   # set CREDENTIAL_ENCRYPTION_KEY + GROQ_API_KEY at minimum
-npm install
-npm run dev            # starts on :4000
-
-# Frontend (separate terminal)
-cd Frontend
-cp .env.example .env   # fill in VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY
-npm install
-npm run dev            # starts on :5173
-```
-
-**Minimum `.env` (Backend):**
-```
-# Generate with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-CREDENTIAL_ENCRYPTION_KEY=<64 hex chars>
-
-GROQ_API_KEY=gsk_...    # free at console.groq.com — enables all AI nodes
-```
-
-**Auth dev bypass:** Any API request with `Authorization: Bearer dev-token` in `NODE_ENV=development` skips Supabase auth and uses `uid: dev-user-123`. Useful for testing routes with `curl` or Postman.
-
----
-
-## Adding a new agent template
-
-1. Add an entry to `BUILTIN_AGENTS` in `Backend/data/agents.js`
-2. Set `requiredBindings` to the credential keys it needs
-3. Set `triggerType`, `actionType`, `promptType`, `conditionType` on each node
-4. If you added a new **`promptType`** → add a `case` in `buildAiPrompt()` in `engine/integrations.js`
-5. If you added a new **`actionType`** → add a `case` in `dispatchAction()` in `engine/executor.js` and a handler function in `engine/integrations.js`
-6. If you added a new **`conditionType`** → add a `case` in `evaluateCondition()` and a keyword in `inferConditionType()` in `engine/integrations.js`
-7. If you added a new **`triggerType`** (cron-based) → add a `cron.schedule()` call in `startCronTriggers()` in `engine/triggers.js`
-
-## Adding a new integration (credential type)
-
-1. Add the credential fields to the `INTEGRATIONS` map in `Frontend/src/pages/ConnectionsPage.jsx`
-2. Add field validation in `validateCredential()` in `Backend/routes/credentials.js`
-3. Write a handler `run<Name>Node(node, context, credentials)` in `Backend/engine/integrations.js`
-4. Export it and add the `case` to `dispatchAction()` in `engine/executor.js`
-5. Add a keyword to `inferActionType()` in `engine/executor.js` (used for nodes that predate explicit `actionType`)
-
-## Adding a new OAuth provider
-
-1. Add the provider config to `oauthApiRoutes` and `oauthCallbackRoutes` in `Backend/routes/oauth.js`
-2. Add `CLIENT_ID` / `CLIENT_SECRET` env vars to `Backend/.env.example`
-3. Add the UI "Connect" button in `Frontend/src/pages/ConnectionsPage.jsx`
+- `main`: the finished V2 code.
+- `production`: what was deployed on noctusai.org. It includes the Grove product page.
+- `life-companion`: a "Today" page with a daily briefing, follow-through, and answers sourced from Grove's ledger. It carried over into V3.
